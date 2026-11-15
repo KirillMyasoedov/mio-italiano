@@ -3,20 +3,22 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {pendingDue,validSubscription} from '../reminder-schedule.js';
-function app(){
+function app(options={}){
  const elements=new Map(),events=new Map(),timers=[];
- let now=1800000000000;
+ let now=1800000000000,backup=null;
+ const stored=new Map();
  const element=id=>{if(!elements.has(id)){
    const classes=new Set();
-   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},replaceChildren(){},append(){},style:{}});
+   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat'])element(name).value=''},style:{}});
  }return elements.get(id)};
  const tabs=['library','review','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
  const listen=(name,handler)=>{const handlers=events.get(name)||[];handlers.push(handler);events.set(name,handlers)};
- const document={visibilityState:'visible',getElementById:element,querySelectorAll:()=>tabs,querySelector:()=>tabs[1],createElement:()=>element(Symbol()),addEventListener:listen};
- const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:()=>null,setItem(){}},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(){},clearTimeout(){},syncReminders(){},console});
+ const document={visibilityState:'visible',getElementById:element,querySelectorAll:()=>tabs,querySelector:selector=>tabs.find(tab=>selector.includes(tab.dataset.tab)),createElement:()=>element(Symbol()),addEventListener:listen};
+ const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(){},clearTimeout(){},syncReminders(){},confirm:()=>true,Blob,URL:{createObjectURL:blob=>{backup=blob;return 'blob:test'},revokeObjectURL(){}},console});
+ if(options.speech){context.speechSynthesis=options.speech;context.window.speechSynthesis=options.speech;context.SpeechSynthesisUtterance=class{constructor(text){this.text=text}}}
  vm.runInContext(readFileSync(new URL('../app.js',import.meta.url),'utf8'),context);
  const run=code=>vm.runInContext(code,context);
- run.elements=elements;run.advance=ms=>{now+=ms};run.events=events;run.timers=timers;
+ run.elements=elements;run.advance=ms=>{now+=ms};run.events=events;run.timers=timers;run.stored=stored;run.backup=()=>backup;
  return run;
 }
 test('practice repeats difficult phrases until easy, without mutating schedule',()=>{
@@ -32,7 +34,7 @@ test('practice repeats difficult phrases until easy, without mutating schedule',
  assert.equal(run('JSON.stringify(phrases)===original'),true);
 });
 test('practice avoids immediate repeats and skips stable easy phrases',()=>{
- const run=app();run('phrases[0].easyStreak=3;practiceOnly=true;resetReview();globalThis.previous=current().id;grade(0)');
+ const run=app();run('phrases[0].easyStreak=3;practiceOnly=true;resetReview();globalThis.previous=current().id;grade(1)');
  assert.equal(run('current().id!==previous'),true);
  assert.equal(run('practicePool.has(phrases[0].id)'),false);
 });
@@ -66,7 +68,7 @@ test('newly due phrases join the active queue without hiding the current answer'
  run('grade(2)');assert.equal(run('current().id'),'later');
 });
 test('forgotten phrases rejoin the queue when their next deadline arrives',()=>{
- const run=app();run("phrases=[normalize({id:'again',due:0})];openReview();grade(0)");
+ const run=app();run("phrases=[normalize({id:'again',due:0})];openReview();grade(0);resetReview()");
  assert.equal(run('current()'),undefined);
  run.advance(60001);run.timers[0]();
  assert.equal(run('current().id'),'again');
@@ -91,4 +93,63 @@ test('background return refreshes due phrases and practice sessions keep their o
  assert.equal(run('JSON.stringify(reviewIds)===original'),true);
  assert.equal(run('reviewIsActive()'),true);
  run("document.visibilityState='hidden'");assert.equal(run('reviewIsActive()'),false);
+});
+
+test('forgotten phrases repeat immediately before other unknown phrases and survive queue refreshes',()=>{
+ const run=app();run("phrases=[normalize({id:'a',due:0}),normalize({id:'b',due:0})];openReview();grade(0)");
+ assert.equal(run('current().id'),'a');assert.equal(run('reviewIndex'),0);
+ assert.equal(run("$('answer').classList.contains('hidden')"),true);
+ assert.equal(run("$('reviewStatus').textContent"),'Закрепление');
+ run.advance(5000);run.timers[0]();assert.equal(run('current().id'),'a');
+ run('grade(0);refreshReviewQueue()');assert.equal(run('current().id'),'a');
+ run('grade(2)');assert.equal(run('current().id'),'b');
+ assert.equal(run('reviewIds.length'),2);
+});
+test('practice repeats forgotten phrase immediately without changing saved learning progress',()=>{
+ const run=app();run("practiceOnly=true;resetReview();globalThis.previous=current().id;globalThis.original=JSON.stringify(phrases);grade(0)");
+ assert.equal(run('current().id===previous'),true);
+ run('grade(0)');assert.equal(run('current().id===previous'),true);
+ assert.equal(run('JSON.stringify(phrases)===original'),true);
+});
+test('transcription is optional, shown with the answer and editable without resetting progress',()=>{
+ const run=app();
+ assert.equal(run('normalize({}).transcription'),'');
+ run("phrases=[normalize({id:'edited',it:'Come sta?',ru:'Как поживаете?',transcription:'ко́мэ ста?',reps:5,interval:7,due:0,easyStreak:2})];resetReview()");
+ assert.equal(run("$('answerTranscription').textContent"),'ко́мэ ста?');
+ assert.equal(run("$('answer').classList.contains('hidden')"),true);
+ run("$('showAnswer').onclick()");assert.equal(run("$('answer').classList.contains('hidden')"),false);
+ run("editPhrase(phrases[0]);$('newTranscription').value='[ˈkoːme sta]';$('addForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases[0].transcription'),'[ˈkoːme sta]');
+ assert.equal(run('phrases.length'),1);assert.equal(run('phrases[0].reps'),5);assert.equal(run('phrases[0].interval'),7);
+ assert.equal(run('phrases[0].due'),0);assert.equal(run('phrases[0].easyStreak'),2);
+ assert.equal(JSON.parse(run.stored.get('italiano_pwa_v1'))[0].transcription,'[ˈkoːme sta]');
+});
+test('transcription works for new phrases, library search and JSON round trips',async()=>{
+ const run=app();
+ run("$('newIt').value='Ciao';$('newRu').value='Привет';$('newTranscription').value=' ча́о ';$('addForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases.at(-1).transcription'),'ча́о');
+ run("$('search').value='ча́о';renderLibrary()");
+ assert.equal(run("$('phraseList').children.length"),1);
+ assert.equal(run("$('phraseList').children[0].children.some(child=>child.className==='transcription'&&child.textContent==='ча́о')"),true);
+ run("$('export').onclick()");
+ const backup=await run.backup().text();
+ run(`$('file').files=[{text:async()=>${JSON.stringify(backup)}}]`);
+ await run("$('file').onchange({target:$('file')})");
+ assert.equal(run('phrases.at(-1).transcription'),'ча́о');
+ run("$('file').files=[{text:async()=>JSON.stringify([{it:'Si',ru:'Да'}])}]");
+ await run("$('file').onchange({target:$('file')})");
+ assert.equal(run('phrases[0].transcription'),'');
+});
+test('speech starts with a language fallback while voices load, without a missing-voice warning',()=>{
+ let voices=[],listener;const spoken=[];
+ const speech={getVoices:()=>voices,cancel(){},speak:utterance=>spoken.push(utterance),addEventListener:(name,handler)=>{listener=handler}};
+ const run=app({speech});run("speak('Ciao')");
+ assert.equal(spoken[0].lang,'it-IT');assert.equal(spoken[0].text,'Ciao');
+ assert.equal(run("$('toast').textContent"),undefined);
+ voices=[{lang:'en-US'},{lang:'it-IT',name:'Italiano'}];listener();
+ run("speak('Buongiorno')");assert.equal(spoken[1].voice.name,'Italiano');
+ spoken[0].onerror({error:'synthesis-failed'});spoken[1].onerror({error:'canceled'});
+ assert.equal(run("$('toast').textContent"),undefined);
+ spoken[1].onerror({error:'synthesis-failed'});
+ assert.match(run("$('toast').textContent"),/Не удалось озвучить/);
 });
