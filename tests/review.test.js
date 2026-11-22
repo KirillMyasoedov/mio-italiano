@@ -6,7 +6,7 @@ import {pendingDue,validSubscription} from '../reminder-schedule.js';
 function app(options={}){
  const elements=new Map(),events=new Map(),timers=[];
  let now=1800000000000,backup=null;
- const stored=new Map();
+ const stored=new Map(Object.entries(options.storage||{}));
  const element=id=>{if(!elements.has(id)){
    const classes=new Set();
    elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
@@ -128,7 +128,7 @@ test('transcription works for new phrases, library search and JSON round trips',
  const run=app();
  run("$('newIt').value='Ciao';$('newRu').value='Привет';$('newTranscription').value=' ча́о ';$('addForm').onsubmit({preventDefault(){}})");
  assert.equal(run('phrases.at(-1).transcription'),'ча́о');
- run("$('search').value='ча́о';renderLibrary()");
+ run("selectFolder('folder:');$('search').value='ча́о';renderLibrary()");
  assert.equal(run("$('phraseList').children.length"),1);
  assert.equal(run("$('phraseList').children[0].children.some(child=>child.className==='transcription'&&child.textContent==='ча́о')"),true);
  run("$('export').onclick()");
@@ -195,4 +195,26 @@ test('folder assignment, movement and JSON backups preserve learning progress',a
  assert.equal(run('phrases.at(-1).folder'),'Урок 3');assert.equal(run("$('newFolder').value"),'Урок 3');
  run("$('file').files=[{text:async()=>JSON.stringify([{it:'Si',ru:'Да'}])}]");await run("$('file').onchange({target:$('file')})");
  assert.equal(run('phrases[0].folder'),'');
+});
+
+test('section overview groups old unassigned phrases and opens only the chosen section',()=>{
+ const legacy=[{id:'old',it:'Ciao',ru:'Привет',reps:4,interval:7,due:12345},{id:'lesson',it:'Grazie',ru:'Спасибо',folder:'Урок 1'}];
+ const run=app({storage:{italiano_pwa_v1:JSON.stringify(legacy)}});
+ assert.equal(run("$('libraryTitle').textContent"),'Разделы');
+ assert.equal(run("$('phraseList').children.length"),2);
+ assert.equal(run("$('phraseList').children.some(card=>card.children[0].textContent==='Фразы без раздела')"),true);
+ assert.equal(run("$('phraseList').children.some(card=>card.children.some(child=>child.className==='italian'))"),false);
+ run("$('phraseList').children.find(card=>card.children[0].textContent==='Фразы без раздела').onclick()");
+ assert.equal(run("$('libraryTitle').textContent"),'Фразы без раздела');
+ assert.equal(run("$('phraseList').children.length"),1);
+ assert.equal(run('phrases[0].reps'),4);assert.equal(run('phrases[0].due'),12345);
+ run("$('trainSection').onclick()");assert.equal(run('practiceTotal'),1);assert.equal(run('current().id'),'old');
+});
+test('returning to sections preserves training choice and search finds matching sections',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'one',it:'Ciao',folder:'Урок 1'}),normalize({id:'two',it:'Grazie',folder:'Урок 2'})];selectFolder('folder:Урок 1');$('backToSections').onclick()");
+ assert.equal(run('librarySection'),null);assert.equal(run('selectedFolder'),'Урок 1');
+ run("$('search').value='grazie';renderLibrary()");assert.equal(run("$('phraseList').children.length"),1);
+ assert.equal(run("$('phraseList').children[0].children[0].textContent"),'Урок 2');
+ assert.equal(run("normalize({folder:'Фразы без раздела'}).folder"),'');
 });
