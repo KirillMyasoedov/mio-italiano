@@ -47,12 +47,56 @@ function normalizeFolder(value){const name=String(value||'').trim().slice(0,60);
 function folderLabel(folder){return folder===null?'Все разделы':folder||'Фразы без раздела'}
 function inFolder(p,folder){return folder===null||p.folder===folder}
 function practicePhrases(){return phrases.filter(p=>inFolder(p,selectedFolder)&&(selectedFolder!==null||p.easyStreak<3))}
+let folderMenuOpen=false,folderMenuQuery='',folderOptionIndex=-1;
+function closeFolderMenu(){
+  folderMenuOpen=false;folderOptionIndex=-1;
+  $('folderNames').classList.add('hidden');
+  $('newFolder').setAttribute('aria-expanded','false');
+  $('newFolder').removeAttribute('aria-activedescendant');
+}
+function chooseFolder(folder){$('newFolder').value=folder;closeFolderMenu()}
+function renderFolderMenu(query=''){
+  folderMenuOpen=true;folderMenuQuery=query;folderOptionIndex=-1;
+  const names=['',...new Set(phrases.map(p=>p.folder).filter(Boolean))];
+  names.splice(1,names.length-1,...names.slice(1).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true})));
+  const text=query.trim(),prefix=text.toLocaleLowerCase('ru');
+  const options=names.filter(name=>folderLabel(name).toLocaleLowerCase('ru').startsWith(prefix)).map(name=>({label:folderLabel(name),value:name}));
+  if(text&&!names.some(name=>folderLabel(name).toLocaleLowerCase('ru')===prefix))options.push({label:'Добавить «'+text+'»',value:text});
+  $('folderNames').replaceChildren(...options.map((option,index)=>{
+    const button=node('button','',option.label);button.type='button';button.id='folder-option-'+index;
+    button.setAttribute('role','option');button.setAttribute('aria-selected','false');
+    button.onmousedown=event=>event.preventDefault();
+    button.onclick=()=>{chooseFolder(option.value);$('newFolder').focus();closeFolderMenu()};
+    button.folderValue=option.value;return button;
+  }));
+  $('folderNames').classList.remove('hidden');$('newFolder').setAttribute('aria-expanded','true');
+  $('newFolder').removeAttribute('aria-activedescendant');
+}
+$('newFolder').onfocus=()=>renderFolderMenu();
+$('newFolder').onclick=()=>renderFolderMenu();
+$('newFolder').oninput=()=>renderFolderMenu($('newFolder').value);
+$('folderPicker').onfocusout=event=>{if(!$('folderPicker').contains(event.relatedTarget))closeFolderMenu()};
+document.addEventListener('pointerdown',event=>{if(!$('folderPicker').contains(event.target))closeFolderMenu()});
+$('newFolder').onkeydown=event=>{
+  if(event.key==='Escape'){event.preventDefault();closeFolderMenu();return}
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();if(!folderMenuOpen)renderFolderMenu();
+    const options=[...$('folderNames').children];if(!options.length)return;
+    folderOptionIndex=(folderOptionIndex+(event.key==='ArrowDown'?1:folderOptionIndex<0?0:-1)+options.length)%options.length;
+    options.forEach((option,index)=>option.setAttribute('aria-selected',String(index===folderOptionIndex)));
+    const option=options[folderOptionIndex];$('newFolder').setAttribute('aria-activedescendant',option.id);option.scrollIntoView({block:'nearest'});
+  }else if(event.key==='Enter'&&folderMenuOpen){
+    event.preventDefault();const options=[...$('folderNames').children];
+    if(folderOptionIndex>=0)chooseFolder(options[folderOptionIndex].folderValue);
+    else chooseFolder(normalizeFolder($('newFolder').value));
+  }
+};
 function renderFolderControls(){
   const counts=new Map();for(const p of phrases)counts.set(p.folder,(counts.get(p.folder)||0)+1);
   const folders=[...counts.keys()].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
   if(selectedFolder!==null&&selectedFolder!==''&&!folders.includes(selectedFolder))selectedFolder=null;
   if(librarySection!==null&&!counts.has(librarySection))librarySection=null;
-  $('folderNames').replaceChildren(...folders.map(folder=>{const option=node('option');option.value=folder;return option}));
+  if(folderMenuOpen)renderFolderMenu(folderMenuQuery);
   $('practiceAny').disabled=practicePhrases().length===0;
 }
 function selectFolder(value){
@@ -71,7 +115,6 @@ function syncSectionRenameUI(){
   const editing=sectionRename!==null;
   $('sectionHeading').classList.toggle('hidden',editing);
   $('renameSectionForm').classList.toggle('hidden',!editing);
-  $('sectionRenameHint').classList.toggle('hidden',!available||editing);
   $('libraryTitle').classList.toggle('renameable-title',available&&!editing);
   $('libraryTitle').tabIndex=available?0:-1;
   $('trainSection').classList.toggle('hidden',librarySection===null||studySession||editing);
@@ -116,10 +159,10 @@ $('renameSectionForm').onsubmit=event=>{
 };
 $('cancelSectionRename').onclick=()=>cancelSectionRename(true);
 $('renameSectionForm').onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();cancelSectionRename(true)}};
-$('libraryTitle').onkeydown=event=>{if(event.key==='F2'&&canRenameSection()){event.preventDefault();beginSectionRename()}};
+$('libraryTitle').ondblclick=event=>{if(!event.sourceCapabilities?.firesTouchEvents)beginSectionRename()};
 $('libraryTitle').onpointerdown=event=>{
   cancelTitleHold();
-  if(!canRenameSection()||sectionRename||event.button!==0||event.isPrimary===false)return;
+  if(!['touch','pen'].includes(event.pointerType)||!canRenameSection()||sectionRename||event.button!==0||event.isPrimary===false)return;
   const hold={pointerId:event.pointerId,x:event.clientX,y:event.clientY,section:librarySection};
   titleHold=hold;
   hold.timer=setTimeout(()=>{
@@ -294,6 +337,7 @@ document.querySelectorAll('[data-tab]').forEach(btn=>btn.onclick=()=>{
   if(typeof updateReviewActivity==='function')updateReviewActivity();
 });
 function resetPhraseForm(){
+  closeFolderMenu();
   editingId=null;$('addForm').reset();$('newCat').value='Мои фразы';$('newFolder').value=selectedFolder||'';
   $('phraseFormTitle').textContent='Добавить фразу';$('savePhrase').textContent='Добавить';$('cancelEdit').classList.add('hidden');
 }

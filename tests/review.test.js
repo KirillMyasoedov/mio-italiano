@@ -10,7 +10,7 @@ function app(options={}){
  const stored=new Map(Object.entries(options.storage||{}));
  const element=id=>{if(!elements.has(id)){
    const classes=new Set();
-   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],focus(){},select(){},click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
+   elements.set(id,{value:'',setAttribute(name,value){this[name]=value},removeAttribute(name){delete this[name]},scrollIntoView(){},contains(){return false},classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],focus(){},select(){},click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
  }return elements.get(id)};
  const tabs=['library','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
  const listen=(name,handler)=>{const handlers=events.get(name)||[];handlers.push(handler);events.set(name,handlers)};
@@ -306,12 +306,12 @@ test('failed persistence rolls section deletion back without updating reminders'
 
 test('section title edits only after a hold; taps, movement, scrolling and canceled touches do not edit',()=>{
  const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1')");
- const down=()=>run("$('libraryTitle').onpointerdown({button:0,isPrimary:true,pointerId:1,clientX:10,clientY:10})");
+ const down=()=>run("$('libraryTitle').onpointerdown({pointerType:'touch',button:0,isPrimary:true,pointerId:1,clientX:10,clientY:10})");
  down();run.events.get('pointerup')[0]();run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
  down();run.events.get('pointermove')[0]({pointerId:1,clientX:10,clientY:30});run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
  down();run.events.get('scroll')[0]();run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
  down();run.events.get('pointercancel')[0]();run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
- down();run.events.get('pointerdown')[0]({pointerId:2});run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ down();run.events.get('pointerdown').at(-1)({pointerId:2});run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
  down();run.fireTimeouts(650);assert.equal(run('sectionRename.section'),'Урок 1');
  assert.equal(run("$('renameSectionForm').classList.contains('hidden')"),false);
  assert.equal(run("$('sectionName').value"),'Урок 1');
@@ -327,8 +327,8 @@ test('renaming updates every phrase in the section, preferences and drafts witho
  assert.equal(JSON.parse(run.stored.get('italiano_folder_selection')),'Основы');
  run("$('trainSection').onclick()");assert.equal(run('practiceTotal'),2);assert.equal(run('practiceFolder'),'Основы');
 });
-test('rename cancellation and keyboard Escape keep data unchanged; F2 offers explicit keyboard access',()=>{
- const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');globalThis.original=JSON.stringify(phrases);$('libraryTitle').onkeydown({key:'F2',preventDefault(){}});$('sectionName').value='Не сохранять';$('renameSectionForm').onkeydown({key:'Escape',preventDefault(){}})");
+test('rename cancellation and keyboard Escape keep data unchanged; double click starts editing',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');globalThis.original=JSON.stringify(phrases);$('libraryTitle').ondblclick({});$('sectionName').value='Не сохранять';$('renameSectionForm').onkeydown({key:'Escape',preventDefault(){}})");
  assert.equal(run('sectionRename'),null);assert.equal(run('JSON.stringify(phrases)===original'),true);
  run("beginSectionRename();$('sectionName').value='Не сохранять';$('cancelSectionRename').onclick()");
  assert.equal(run('sectionRename'),null);assert.equal(run('JSON.stringify(phrases)===original'),true);
@@ -352,8 +352,32 @@ test('failed save rolls a rename back and keeps the editor available for retry',
 });
 
 test('navigation cancels a pending hold and background queue updates preserve a rename draft',()=>{
- const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');$('libraryTitle').onpointerdown({button:0,isPrimary:true,pointerId:1,clientX:10,clientY:10});showTab('manage')");
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');$('libraryTitle').onpointerdown({pointerType:'touch',button:0,isPrimary:true,pointerId:1,clientX:10,clientY:10});showTab('manage')");
  run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
  run("showTab('library');selectFolder('folder:Урок 1');beginSectionRename();$('sectionName').value='Черновик';phrases.push(normalize({id:'due',folder:'Урок 2'}));refreshReviewQueue()");
  assert.equal(run('sectionRename.section'),'Урок 1');assert.equal(run("$('sectionName').value"),'Черновик');
+});
+
+
+test('section combobox lists default and named sections, filters prefixes and offers creation',()=>{
+ const run=app();run("phrases=[normalize({folder:'Урок 1'}),normalize({folder:'Урок 2'}),normalize({folder:'Другой'})];$('newFolder').onfocus()");
+ assert.equal(run("$('folderNames').children.map(b=>b.textContent).join('|')"),'Фразы без раздела|Другой|Урок 1|Урок 2');
+ run("$('newFolder').value='ур';$('newFolder').oninput()");
+ assert.equal(run("$('folderNames').children.map(b=>b.textContent).join('|')"),'Урок 1|Урок 2|Добавить «ур»');
+ run("$('newFolder').value='Урок 1';$('newFolder').oninput()");assert.equal(run("$('folderNames').children.length"),1);
+ run("$('newFolder').value='Новый';$('newFolder').oninput();renderLibrary()");
+ assert.equal(run("$('newFolder').value"),'Новый');assert.equal(run("$('folderNames').children[0].textContent"),'Добавить «Новый»');
+ run("$('folderNames').children[0].onclick();$('newIt').value='Ciao';$('newRu').value='Привет';$('addForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases.at(-1).folder'),'Новый');assert.equal(run('folderMenuOpen'),false);
+});
+test('combobox keyboard navigation selects a section and Escape closes without losing input',()=>{
+ const run=app();run("phrases=[normalize({folder:'Урок 1'})];$('newFolder').onfocus();$('newFolder').onkeydown({key:'ArrowDown',preventDefault(){}});$('newFolder').onkeydown({key:'ArrowDown',preventDefault(){}});$('newFolder').onkeydown({key:'Enter',preventDefault(){}})");
+ assert.equal(run("$('newFolder').value"),'Урок 1');assert.equal(run('folderMenuOpen'),false);
+ run("$('newFolder').value='Черновик';$('newFolder').oninput();$('newFolder').onkeydown({key:'Escape',preventDefault(){}})");
+ assert.equal(run("$('newFolder').value"),'Черновик');assert.equal(run('folderMenuOpen'),false);
+});
+test('holding the mouse does not rename a section; double click does',()=>{
+ const run=app();run("phrases=[normalize({folder:'Урок 1'})];selectFolder('folder:Урок 1');$('libraryTitle').onpointerdown({pointerType:'mouse',button:0,isPrimary:true,pointerId:1})");
+ run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ run("$('libraryTitle').ondblclick({})");assert.equal(run('sectionRename.section'),'Урок 1');
 });
