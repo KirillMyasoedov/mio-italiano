@@ -4,6 +4,7 @@ const starters=[['Scusi, non parlo bene italiano.','Извините, я пло�
 const $=id=>document.getElementById(id);
 function normalize(p,i){return {id:typeof p.id==='string'?p.id:crypto.randomUUID(),it:String(p.it||''),ru:String(p.ru||''),transcription:String(p.transcription||'').slice(0,2000),cat:String(p.cat||'Общение').slice(0,60),folder:normalizeFolder(p.folder),reps:Math.max(0,Number(p.reps)||0),interval:Math.max(0,Number(p.interval)||0),ease:Math.max(1.3,Number(p.ease)||2.5),due:Math.max(0,Number(p.due)||0),easyStreak:Math.max(0,Number(p.easyStreak)||0),lastGrade:[0,1,2,3].includes(p.lastGrade)?p.lastGrade:null,lapses:Math.max(0,Number(p.lapses)||0)}}
 function read(){try{let stored=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(stored))return stored.map(normalize)}catch{}try{let old=JSON.parse(localStorage.getItem(OLD));if(Array.isArray(old))return old.map(normalize)}catch{}return starters.map(([it,ru])=>normalize({it,ru,cat:'Общение'}))}
+let sectionRename=null,titleHold=null;
 let activeTab='library',editingId=null,retryReviewId=null,selectedFolder=null,practiceFolder=null,librarySection=null,studySession=false;
 try{const folder=JSON.parse(localStorage.getItem('italiano_folder_selection'));if(folder===null||typeof folder==='string')selectedFolder=folder}catch{}
 let phrases=read(), reviewIds=[],reviewIndex=0,practiceOnly=false,installPrompt=null,practicePool=new Map(),practiceTotal=0,practiceDone=0;
@@ -62,6 +63,79 @@ function selectFolder(value){
   if(editingId===null)$('newFolder').value=selectedFolder||'';
   if(practiceOnly)resetReview();
 }
+function canRenameSection(){return activeTab==='library'&&librarySection!==null&&!studySession}
+function cancelTitleHold(){if(titleHold){clearTimeout(titleHold.timer);titleHold=null}}
+function syncSectionRenameUI(){
+  const available=canRenameSection();
+  if(sectionRename&&(!available||sectionRename.section!==librarySection))sectionRename=null;
+  const editing=sectionRename!==null;
+  $('sectionHeading').classList.toggle('hidden',editing);
+  $('renameSectionForm').classList.toggle('hidden',!editing);
+  $('sectionRenameHint').classList.toggle('hidden',!available||editing);
+  $('libraryTitle').classList.toggle('renameable-title',available&&!editing);
+  $('libraryTitle').tabIndex=available?0:-1;
+  $('trainSection').classList.toggle('hidden',librarySection===null||studySession||editing);
+  $('deleteSection').classList.toggle('hidden',librarySection===null||studySession||editing);
+}
+function beginSectionRename(){
+  cancelTitleHold();
+  if(!canRenameSection()||sectionRename)return;
+  sectionRename={section:librarySection};
+  $('sectionName').value=folderLabel(librarySection);
+  $('renameSectionError').textContent='';$('renameSectionError').classList.add('hidden');
+  syncSectionRenameUI();$('sectionName').focus();$('sectionName').select();
+}
+function cancelSectionRename(focus=false){
+  cancelTitleHold();sectionRename=null;syncSectionRenameUI();
+  if(focus&&canRenameSection())$('libraryTitle').focus();
+}
+function sectionRenameError(message){
+  $('renameSectionError').textContent=message;$('renameSectionError').classList.remove('hidden');
+  $('sectionName').focus();
+}
+$('renameSectionForm').onsubmit=event=>{
+  event.preventDefault();
+  if(!sectionRename||!canRenameSection()||sectionRename.section!==librarySection)return;
+  const name=$('sectionName').value.trim(),previousName=sectionRename.section;
+  if(!name){sectionRenameError('Введите название раздела.');return}
+  if(name.length>60){sectionRenameError('Название должно быть не длиннее 60 символов.');return}
+  const nameValue=normalizeFolder(name);
+  if(nameValue===previousName){cancelSectionRename(true);return}
+  if(phrases.some(p=>p.folder===nameValue)){sectionRenameError('Раздел с таким названием уже существует. Выберите другое название.');return}
+  if(!phrases.some(p=>p.folder===previousName)){cancelSectionRename();renderLibrary();return}
+  const previous=phrases;
+  phrases=phrases.map(p=>p.folder===previousName?{...p,folder:nameValue}:p);
+  if(!save()){phrases=previous;sectionRenameError('Не удалось сохранить название. Повторите попытку.');return}
+  librarySection=nameValue;
+  if(selectedFolder===previousName){selectedFolder=nameValue;try{localStorage.setItem('italiano_folder_selection',JSON.stringify(nameValue))}catch{}}
+  if(practiceFolder===previousName)practiceFolder=nameValue;
+  if(normalizeFolder($('newFolder').value)===previousName)$('newFolder').value=nameValue;
+  const query=$('search').value.toLocaleLowerCase().trim();
+  if(!phrases.some(p=>p.folder===nameValue&&matchesSearch(p,query)))$('search').value='';
+  sectionRename=null;renderLibrary();$('libraryTitle').focus();toast('Раздел переименован');
+};
+$('cancelSectionRename').onclick=()=>cancelSectionRename(true);
+$('renameSectionForm').onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();cancelSectionRename(true)}};
+$('libraryTitle').onkeydown=event=>{if(event.key==='F2'&&canRenameSection()){event.preventDefault();beginSectionRename()}};
+$('libraryTitle').onpointerdown=event=>{
+  cancelTitleHold();
+  if(!canRenameSection()||sectionRename||event.button!==0||event.isPrimary===false)return;
+  const hold={pointerId:event.pointerId,x:event.clientX,y:event.clientY,section:librarySection};
+  titleHold=hold;
+  hold.timer=setTimeout(()=>{
+    if(titleHold!==hold)return;
+    titleHold=null;
+    if(canRenameSection()&&librarySection===hold.section)beginSectionRename();
+  },650);
+};
+$('libraryTitle').onpointerleave=cancelTitleHold;
+$('libraryTitle').oncontextmenu=event=>{if(titleHold||sectionRename)event.preventDefault()};
+window.addEventListener('pointerdown',event=>{if(titleHold&&event.pointerId!==titleHold.pointerId)cancelTitleHold()},true);
+window.addEventListener('pointermove',event=>{if(titleHold&&event.pointerId===titleHold.pointerId&&Math.hypot(event.clientX-titleHold.x,event.clientY-titleHold.y)>10)cancelTitleHold()},{passive:true});
+window.addEventListener('pointerup',cancelTitleHold,true);
+window.addEventListener('pointercancel',cancelTitleHold,true);
+window.addEventListener('scroll',cancelTitleHold,true);
+window.addEventListener('blur',cancelTitleHold);
 function matchesSearch(p,q){return (p.it+' '+p.ru+' '+p.transcription+' '+p.cat+' '+folderLabel(p.folder)).toLocaleLowerCase().includes(q)}
 function renderLibrary(){
   renderFolderControls();
@@ -73,8 +147,7 @@ function renderLibrary(){
   $('sectionContent').classList.toggle('hidden',studySession);
   $('backToSections').classList.toggle('hidden',overview&&!studySession);
   $('backToSections').textContent=studySession&&librarySection!==null?'← К фразам раздела':'← К разделам';
-  $('trainSection').classList.toggle('hidden',overview||studySession);
-  $('deleteSection').classList.toggle('hidden',overview||studySession);
+  syncSectionRenameUI();
   $('sectionIntro').classList.toggle('hidden',!overview);
   if(overview){
     const sections=new Map();
@@ -176,7 +249,7 @@ function grade(g){
 }
 $('showAnswer').onclick=()=>{$('answer').classList.remove('hidden');$('showAnswer').classList.add('hidden')};$('playAnswer').onclick=()=>{let p=current();if(p)speak(p.it)};$('again').onclick=()=>grade(0);$('hard').onclick=()=>grade(1);$('good').onclick=()=>grade(2);$('easy').onclick=()=>grade(3);
 function showTab(tab){
-  activeTab=tab;
+  activeTab=tab;cancelSectionRename();
   for(const id of ['library','manage'])$(id).classList.toggle('hidden',id!==tab);
   document.querySelectorAll('[data-tab]').forEach(button=>button.classList.toggle('active',button.dataset.tab===tab));
 }
@@ -253,7 +326,7 @@ if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addE
 renderLibrary();resetReview();$('newFolder').value=selectedFolder||'';
 
 setInterval(refreshReviewQueue,5000);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshReviewQueue()});
+document.addEventListener('visibilitychange',()=>{cancelTitleHold();if(document.visibilityState==='visible')refreshReviewQueue()});
 window.addEventListener('focus',refreshReviewQueue);
 function openReview(){if(activeTab==='library'&&librarySection===null&&!studySession&&!practiceOnly){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}else startStudy(false)}
 navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OPEN_REVIEW')openReview();if(e.data?.type==='REVIEW_DUE'){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}});

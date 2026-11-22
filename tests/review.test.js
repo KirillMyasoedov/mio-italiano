@@ -4,21 +4,22 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {pendingDue,validSubscription} from '../reminder-schedule.js';
 function app(options={}){
- const elements=new Map(),events=new Map(),timers=[];
+ const elements=new Map(),events=new Map(),timers=[],timeouts=new Map();
+ let timeoutId=0;
  let now=1800000000000,backup=null;
  const stored=new Map(Object.entries(options.storage||{}));
  const element=id=>{if(!elements.has(id)){
    const classes=new Set();
-   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
+   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],focus(){},select(){},click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
  }return elements.get(id)};
  const tabs=['library','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
  const listen=(name,handler)=>{const handlers=events.get(name)||[];handlers.push(handler);events.set(name,handlers)};
  const document={visibilityState:'visible',getElementById:element,querySelectorAll:()=>tabs,querySelector:selector=>tabs.find(tab=>selector.includes(tab.dataset.tab)),createElement:()=>element(Symbol()),addEventListener:listen};
- const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(){},clearTimeout(){},syncReminders(){},confirm:()=>true,Blob,URL:{createObjectURL:blob=>{backup=blob;return 'blob:test'},revokeObjectURL(){}},console});
+ const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(callback,delay){const id=++timeoutId;timeouts.set(id,{callback,delay});return id},clearTimeout(id){timeouts.delete(id)},syncReminders(){},confirm:()=>true,Blob,URL:{createObjectURL:blob=>{backup=blob;return 'blob:test'},revokeObjectURL(){}},console});
  if(options.speech){context.speechSynthesis=options.speech;context.window.speechSynthesis=options.speech;context.SpeechSynthesisUtterance=class{constructor(text){this.text=text}}}
  vm.runInContext(readFileSync(new URL('../app.js',import.meta.url),'utf8'),context);
  const run=code=>vm.runInContext(code,context);
- run.elements=elements;run.advance=ms=>{now+=ms};run.events=events;run.timers=timers;run.stored=stored;run.backup=()=>backup;
+ run.elements=elements;run.advance=ms=>{now+=ms};run.events=events;run.timers=timers;run.stored=stored;run.backup=()=>backup;run.fireTimeouts=delay=>{for(const [id,task] of [...timeouts])if(task.delay===delay){timeouts.delete(id);task.callback()}};
  return run;
 }
 test('practice repeats difficult phrases until easy, without mutating schedule',()=>{
@@ -301,4 +302,58 @@ test('failed persistence rolls section deletion back without updating reminders'
  run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');globalThis.syncs=0;syncReminders=()=>{syncs++};localStorage.setItem=()=>{throw Error('Quota exceeded')};$('deleteSection').onclick()");
  assert.equal(run('phrases.length'),1);assert.equal(run('librarySection'),'Урок 1');assert.equal(run('syncs'),0);
  assert.match(run("$('toast').textContent"),/Не удалось сохранить/);
+});
+
+test('section title edits only after a hold; taps, movement, scrolling and canceled touches do not edit',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1')");
+ const down=()=>run("$('libraryTitle').onpointerdown({button:0,isPrimary:true,pointerId:1,clientX:10,clientY:10})");
+ down();run.events.get('pointerup')[0]();run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ down();run.events.get('pointermove')[0]({pointerId:1,clientX:10,clientY:30});run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ down();run.events.get('scroll')[0]();run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ down();run.events.get('pointercancel')[0]();run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ down();run.events.get('pointerdown')[0]({pointerId:2});run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ down();run.fireTimeouts(650);assert.equal(run('sectionRename.section'),'Урок 1');
+ assert.equal(run("$('renameSectionForm').classList.contains('hidden')"),false);
+ assert.equal(run("$('sectionName').value"),'Урок 1');
+});
+test('renaming updates every phrase in the section, preferences and drafts without changing progress',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'a',folder:'Урок 1',reps:4,interval:7,due:12345,transcription:'чао'}),normalize({id:'b',folder:'Урок 1',easyStreak:3}),normalize({id:'kept',folder:'Урок 2',due:90000})];selectFolder('folder:Урок 1');globalThis.original=JSON.stringify(phrases);globalThis.kept=JSON.stringify(phrases[2]);beginSectionRename();$('sectionName').value=' Основы ';$('renameSectionForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('librarySection'),'Основы');assert.equal(run('selectedFolder'),'Основы');assert.equal(run('sectionRename'),null);
+ assert.equal(run("$('newFolder').value"),'Основы');assert.equal(run('phrases.filter(p=>p.folder===\'Основы\').length'),2);
+ assert.equal(run('JSON.stringify(phrases[2])===kept'),true);
+ assert.equal(run("JSON.stringify(phrases.map(p=>p.id==='kept'?p:{...p,folder:'Урок 1'}))===original"),true);
+ assert.equal(JSON.parse(run.stored.get('italiano_pwa_v1'))[0].folder,'Основы');
+ assert.equal(JSON.parse(run.stored.get('italiano_folder_selection')),'Основы');
+ run("$('trainSection').onclick()");assert.equal(run('practiceTotal'),2);assert.equal(run('practiceFolder'),'Основы');
+});
+test('rename cancellation and keyboard Escape keep data unchanged; F2 offers explicit keyboard access',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');globalThis.original=JSON.stringify(phrases);$('libraryTitle').onkeydown({key:'F2',preventDefault(){}});$('sectionName').value='Не сохранять';$('renameSectionForm').onkeydown({key:'Escape',preventDefault(){}})");
+ assert.equal(run('sectionRename'),null);assert.equal(run('JSON.stringify(phrases)===original'),true);
+ run("beginSectionRename();$('sectionName').value='Не сохранять';$('cancelSectionRename').onclick()");
+ assert.equal(run('sectionRename'),null);assert.equal(run('JSON.stringify(phrases)===original'),true);
+});
+test('empty or duplicate section names never merge sections or change saved phrases',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 2'})];selectFolder('folder:Урок 1');globalThis.original=JSON.stringify(phrases);beginSectionRename();$('sectionName').value='  ';$('renameSectionForm').onsubmit({preventDefault(){}})");
+ assert.match(run("$('renameSectionError').textContent"),/Введите название/);
+ run("$('sectionName').value='Урок 2';$('renameSectionForm').onsubmit({preventDefault(){}})");
+ assert.match(run("$('renameSectionError').textContent"),/уже существует/);assert.equal(run('JSON.stringify(phrases)===original'),true);
+ assert.notEqual(run('sectionRename'),null);
+});
+test('renaming the unassigned section moves its phrases and preserves their progress',()=>{
+ const run=app();run("phrases=[normalize({id:'a',reps:4,due:12345}),normalize({id:'b',folder:'Урок 2'})];selectFolder('folder:');beginSectionRename();$('sectionName').value='Первый урок';$('renameSectionForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases[0].folder'),'Первый урок');assert.equal(run('phrases[0].reps'),4);assert.equal(run('phrases[0].due'),12345);
+ assert.equal(run('phrases[1].folder'),'Урок 2');
+});
+test('failed save rolls a rename back and keeps the editor available for retry',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');beginSectionRename();$('sectionName').value='Новое название';localStorage.setItem=()=>{throw Error('Quota exceeded')};$('renameSectionForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases[0].folder'),'Урок 1');assert.equal(run('librarySection'),'Урок 1');assert.equal(run('selectedFolder'),'Урок 1');
+ assert.notEqual(run('sectionRename'),null);assert.match(run("$('renameSectionError').textContent"),/Не удалось сохранить/);
+});
+
+test('navigation cancels a pending hold and background queue updates preserve a rename draft',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');$('libraryTitle').onpointerdown({button:0,isPrimary:true,pointerId:1,clientX:10,clientY:10});showTab('manage')");
+ run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
+ run("showTab('library');selectFolder('folder:Урок 1');beginSectionRename();$('sectionName').value='Черновик';phrases.push(normalize({id:'due',folder:'Урок 2'}));refreshReviewQueue()");
+ assert.equal(run('sectionRename.section'),'Урок 1');assert.equal(run("$('sectionName').value"),'Черновик');
 });
