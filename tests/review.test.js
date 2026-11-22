@@ -89,7 +89,7 @@ test('one notification click exposes all overdue phrases and subsequent pushes p
 test('background return refreshes due phrases and practice sessions keep their own queue',()=>{
  const run=app();run("phrases=[normalize({id:'a',due:Date.now()+1000})];openReview()");
  run.advance(2000);run.events.get('visibilitychange')[0]();assert.equal(run('current().id'),'a');
- run('practiceOnly=true;resetReview();globalThis.original=JSON.stringify(reviewIds);phrases.push(normalize({id:"b",due:0}));refreshReviewQueue()');
+ run('startStudy(true);globalThis.original=JSON.stringify(reviewIds);phrases.push(normalize({id:"b",due:0}));refreshReviewQueue()');
  assert.equal(run('JSON.stringify(reviewIds)===original'),true);
  assert.equal(run('reviewIsActive()'),true);
  run("document.visibilityState='hidden'");assert.equal(run('reviewIsActive()'),false);
@@ -234,17 +234,40 @@ test('section browsing and practice share one tab with a return to the same phra
  run("$('backToSections').onclick()");assert.equal(run('librarySection'),null);
 });
 test('scheduled review launches from the shared page and from notifications without a review tab',()=>{
- const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 2'})];renderLibrary();$('startScheduled').onclick()");
- assert.equal(run('activeTab'),'library');assert.equal(run('studySession'),true);assert.equal(run('practiceOnly'),false);assert.equal(run('reviewIds.length'),2);
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 2'})];resetReview();renderLibrary()");
+ assert.equal(run('activeTab'),'library');assert.equal(run('studySession'),false);assert.equal(run('practiceOnly'),false);assert.equal(run('reviewIds.length'),2);
  run("$('showAnswer').onclick();openReview()");assert.equal(run("$('answer').classList.contains('hidden')"),false);
  run("$('backToSections').onclick();selectFolder('folder:Урок 1');$('trainSection').onclick();openReview()");
  assert.equal(run('practiceOnly'),false);assert.equal(run('reviewIds.length'),2);assert.equal(run('librarySection'),null);
 });
-test('scheduled summary updates while browsing and completed section practice can restart',()=>{
+test('scheduled card appears when due and completed section practice can restart',()=>{
  const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1',due:Date.now()+1000})];renderLibrary();refreshReviewQueue()");
- assert.equal(run("$('startScheduled').disabled"),true);
- run.advance(1500);run('refreshReviewQueue()');assert.equal(run("$('startScheduled').disabled"),false);
+ assert.equal(run("$('review').classList.contains('hidden')"),true);
+ run.advance(1500);run('refreshReviewQueue()');assert.equal(run("$('review').classList.contains('hidden')"),false);
+ assert.match(run("$('phraseList').children[0].children[1].textContent"),/к повторению: 1/);
  run("selectFolder('folder:Урок 1');$('trainSection').onclick();grade(3)");
  assert.equal(run('current()'),undefined);assert.equal(run("$('practiceAny').classList.contains('hidden')"),false);
  run("$('practiceAny').onclick()");assert.equal(run('practiceTotal'),1);assert.equal(run('practiceDone'),0);assert.equal(run('current().id'),'a');
+});
+
+test('overview immediately shows scheduled card beside sections and hides it after the last answer',()=>{
+ const run=app();run("phrases=[normalize({id:'a',ru:'Привет',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 2'})];resetReview();renderLibrary()");
+ assert.equal(run("$('review').classList.contains('hidden')"),false);
+ assert.equal(run("$('sectionContent').classList.contains('hidden')"),false);
+ assert.equal(run("$('question').textContent"),'Привет');
+ assert.equal(run("$('reviewPosition').textContent"),'1 / 2');
+ assert.equal(run('reviewIsActive()'),true);
+ run("$('showAnswer').onclick();grade(2)");assert.equal(run("$('reviewPosition').textContent"),'2 / 2');
+ run('grade(2)');assert.equal(run("$('review').classList.contains('hidden')"),true);
+ assert.equal(run("$('sectionContent').classList.contains('hidden')"),false);
+ assert.equal(run('reviewIsActive()'),false);
+ run('phrases[0].due=Date.now();refreshReviewQueue()');
+ assert.equal(run("$('review').classList.contains('hidden')"),false);
+ assert.equal(run("$('reviewPosition').textContent"),'1 / 1');
+});
+test('idle overview has no scheduled card, including when opened from a stale notification',()=>{
+ const run=app();run("phrases=[normalize({id:'later',due:Date.now()+60000})];resetReview();renderLibrary();openReview()");
+ assert.equal(run('studySession'),false);assert.equal(run('reviewIsActive()'),false);
+ assert.equal(run("$('review').classList.contains('hidden')"),true);
+ assert.equal(run("$('sectionContent').classList.contains('hidden')"),false);
 });

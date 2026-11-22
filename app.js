@@ -68,9 +68,8 @@ function renderLibrary(){
   const list=$('phraseList');list.replaceChildren();
   const q=$('search').value.toLocaleLowerCase().trim();
   const overview=librarySection===null;
-  $('libraryTitle').textContent=studySession?(practiceOnly?folderLabel(practiceFolder):'Повторение по графику'):overview?'Разделы':folderLabel(librarySection);
-  $('studySummary').classList.toggle('hidden',studySession);
-  $('review').classList.toggle('hidden',!studySession);
+  $('libraryTitle').textContent=studySession?folderLabel(practiceFolder):overview?'Разделы':folderLabel(librarySection);
+  updateReviewPlacement();
   $('sectionContent').classList.toggle('hidden',studySession);
   $('backToSections').classList.toggle('hidden',overview&&!studySession);
   $('backToSections').textContent=studySession&&librarySection!==null?'← К фразам раздела':'← К разделам';
@@ -110,28 +109,37 @@ function renderLibrary(){
   }
 }
 function dueList(){let now=Date.now();return phrases.filter(p=>p.due<=now).sort((a,b)=>a.due-b.due).map(p=>p.id)}
-function stats(){$('dueCount').textContent=dueList().length;$('startScheduled').disabled=dueList().length===0;$('learnedCount').textContent=phrases.filter(p=>p.reps>0).length;$('totalCount').textContent=phrases.length}
+function inlineReviewVisible(){return !studySession&&!practiceOnly&&librarySection===null&&!!current()}
+function updateReviewPlacement(){
+  const review=$('review'),visible=studySession||inlineReviewVisible();
+  const wasVisible=!review.classList.contains('hidden');
+  review.classList.toggle('hidden',!visible);
+  if(wasVisible!==visible&&typeof updateReviewActivity==='function')updateReviewActivity();
+}
 function practiceWeight(p){return p.lastGrade===0?8:p.lastGrade===1?4:p.lastGrade===2?2:1}
 function pickPractice(previous){let entries=[...practicePool];if(entries.length>1)entries=entries.filter(([id])=>id!==previous);let choice=Math.random()*entries.reduce((sum,[,weight])=>sum+weight,0);let id=entries.find(([,weight])=>(choice-=weight)<0)?.[0];reviewIds=id?[id]:[];reviewIndex=0}
 function resetReview(){retryReviewId=null;if(practiceOnly){practiceFolder=selectedFolder;practicePool=new Map(practicePhrases().map(p=>[p.id,practiceWeight(p)]));practiceTotal=practicePool.size;practiceDone=0;pickPractice()}else{reviewIds=dueList();reviewIndex=0}showReview()}
 
 function current(){return phrases.find(p=>p.id===reviewIds[reviewIndex])}
-function reviewIsActive(){return activeTab==='library'&&studySession&&document.visibilityState==='visible'}
+function reviewIsActive(){return activeTab==='library'&&(studySession||inlineReviewVisible())&&document.visibilityState==='visible'}
 function refreshReviewQueue(){
-  stats();
   if(practiceOnly)return;
   const previous=current()?.id,due=dueList(),dueSet=new Set(due);
+  const previousQueue=reviewIds.slice(reviewIndex);
+  if(!previous){reviewIds=[];reviewIndex=0}
   const remaining=reviewIds.slice(reviewIndex).filter(id=>dueSet.has(id)||(id===retryReviewId&&phrases.some(p=>p.id===id)));
   const queued=new Set(remaining);
   for(const id of due)if(!queued.has(id)){remaining.push(id);queued.add(id)}
   reviewIds=[...reviewIds.slice(0,reviewIndex),...remaining];
   if(previous!==current()?.id)showReview();
   else if(current())$('reviewPosition').textContent=(reviewIndex+1)+' / '+reviewIds.length;
+  if(remaining.length!==previousQueue.length||remaining.some((id,index)=>id!==previousQueue[index]))renderLibrary();
+  else updateReviewPlacement();
 }
 
 function showReview(){
   $('practiceAny').classList.toggle('hidden',!practiceOnly);
-  stats();const p=current();
+  const p=current();updateReviewPlacement();
   if(!p){
     $('emptyTitle').textContent=practiceOnly?(practiceTotal?'Тренировка завершена! 🎉':'Нет фраз для тренировки'):'На сегодня всё! 🎉';
     let hint='Следующие повторения появятся здесь, когда придёт время.';
@@ -172,7 +180,7 @@ function showTab(tab){
   document.querySelectorAll('[data-tab]').forEach(button=>button.classList.toggle('active',button.dataset.tab===tab));
 }
 function startStudy(practice){
-  showTab('library');studySession=true;practiceOnly=practice;
+  showTab('library');studySession=practice;practiceOnly=practice;
   if(!practice)librarySection=null;
   resetReview();renderLibrary();
   if(typeof updateReviewActivity==='function')updateReviewActivity();
@@ -183,7 +191,6 @@ function stopStudy(){
   if(typeof updateReviewActivity==='function')updateReviewActivity();
 }
 $('practiceAny').onclick=()=>startStudy(true);$('search').oninput=renderLibrary;
-$('startScheduled').onclick=()=>openReview();
 $('backToSections').onclick=()=>{if(studySession)stopStudy();else{librarySection=null;renderLibrary()}};
 $('trainSection').onclick=()=>{if(librarySection===null)return;selectedFolder=librarySection;startStudy(true)};
 document.querySelectorAll('[data-tab]').forEach(btn=>btn.onclick=()=>{
@@ -226,6 +233,6 @@ renderLibrary();resetReview();$('newFolder').value=selectedFolder||'';
 setInterval(refreshReviewQueue,5000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshReviewQueue()});
 window.addEventListener('focus',refreshReviewQueue);
-function openReview(){if(activeTab==='library'&&studySession&&!practiceOnly){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}else startStudy(false)}
+function openReview(){if(activeTab==='library'&&librarySection===null&&!studySession&&!practiceOnly){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}else startStudy(false)}
 navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OPEN_REVIEW')openReview();if(e.data?.type==='REVIEW_DUE'){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}});
 if(location.hash==='#review')openReview();
