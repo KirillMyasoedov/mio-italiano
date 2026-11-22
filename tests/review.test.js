@@ -9,7 +9,7 @@ function app(options={}){
  const stored=new Map();
  const element=id=>{if(!elements.has(id)){
    const classes=new Set();
-   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat'])element(name).value=''},style:{}});
+   elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
  }return elements.get(id)};
  const tabs=['library','review','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
  const listen=(name,handler)=>{const handlers=events.get(name)||[];handlers.push(handler);events.set(name,handlers)};
@@ -152,4 +152,47 @@ test('speech starts with a language fallback while voices load, without a missin
  assert.equal(run("$('toast').textContent"),undefined);
  spoken[1].onerror({error:'synthesis-failed'});
  assert.match(run("$('toast').textContent"),/Не удалось озвучить/);
+});
+
+test('lesson training includes only the selected folder, including previously mastered phrases',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'one-a',folder:'Урок 1'}),normalize({id:'one-b',folder:'Урок 1',easyStreak:5}),normalize({id:'two',folder:'Урок 2'})];selectFolder('folder:Урок 1');globalThis.original=JSON.stringify(phrases);$('practiceAny').onclick()");
+ assert.equal(run('practiceTotal'),2);
+ assert.equal(run("practicePool.has('one-b')"),true);
+ assert.equal(run("practicePool.has('two')"),false);
+ run('grade(0)');assert.equal(run('practicePool.size'),2);
+ run('grade(3);grade(3)');
+ assert.equal(run('current()'),undefined);assert.equal(run('practiceDone'),2);
+ assert.match(run("$('emptyHint').textContent"),/Урок 1/);
+ assert.equal(run('JSON.stringify(phrases)===original'),true);
+ assert.equal(run("phrases.find(p=>p.id==='two').easyStreak"),0);
+});
+test('switching lesson restarts only that lesson; scheduled review still includes every folder',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'one',folder:'Урок 1'}),normalize({id:'two',folder:'Урок 2'})];selectFolder('folder:Урок 1');$('practiceAny').onclick();grade(3);selectFolder('folder:Урок 2')");
+ assert.equal(run('practiceTotal'),1);assert.equal(run('practiceDone'),0);assert.equal(run('current().id'),'two');
+ run('openReview()');
+ assert.equal(run('practiceOnly'),false);assert.equal(run('reviewIds.length'),2);
+});
+test('folder filtering combines with search and unfiled phrases remain available',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'one',it:'Ciao',folder:'Урок 1'}),normalize({id:'two',it:'Ciao',folder:'Урок 2'}),normalize({id:'none',it:'Ciao'})];selectFolder('folder:Урок 1');$('search').value='ciao';renderLibrary()");
+ assert.equal(run("$('phraseList').children.length"),1);
+ run("selectFolder('folder:')");assert.equal(run("$('phraseList').children.length"),1);
+ run("$('practiceAny').onclick()");assert.equal(run('current().id'),'none');
+ assert.equal(run("normalize({cat:'Общение'}).folder"),'');
+});
+test('folder assignment, movement and JSON backups preserve learning progress',async()=>{
+ const run=app();
+ run("phrases=[normalize({id:'moved',it:'Ciao',ru:'Привет',folder:'Урок 1',cat:'Общение',reps:4,interval:7,due:12345})];renderLibrary();editPhrase(phrases[0]);$('newFolder').value='Урок 2';$('addForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases[0].folder'),'Урок 2');assert.equal(run('phrases[0].cat'),'Общение');
+ assert.equal(run('phrases[0].reps'),4);assert.equal(run('phrases[0].interval'),7);assert.equal(run('phrases[0].due'),12345);
+ run("$('export').onclick()");const backup=await run.backup().text();
+ assert.equal(JSON.parse(backup).phrases[0].folder,'Урок 2');
+ run(`$('file').files=[{text:async()=>${JSON.stringify(backup)}}]`);await run("$('file').onchange({target:$('file')})");
+ assert.equal(run('phrases[0].folder'),'Урок 2');assert.equal(run('phrases[0].due'),12345);
+ run("$('newIt').value='Grazie';$('newRu').value='Спасибо';$('newFolder').value='Урок 3';$('addForm').onsubmit({preventDefault(){}})");
+ assert.equal(run('phrases.at(-1).folder'),'Урок 3');assert.equal(run("$('newFolder').value"),'Урок 3');
+ run("$('file').files=[{text:async()=>JSON.stringify([{it:'Si',ru:'Да'}])}]");await run("$('file').onchange({target:$('file')})");
+ assert.equal(run('phrases[0].folder'),'');
 });

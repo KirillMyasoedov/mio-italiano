@@ -2,9 +2,10 @@
 const KEY='italiano_pwa_v1', OLD='italiano_phrases_v1', MIN=60000, DAY=86400000;
 const starters=[['Scusi, non parlo bene italiano.','Извините, я плохо говорю по-итальянски.'],['Non capisco.','Я не понимаю.'],['Può ripetere, per favore?','Можете повторить, пожалуйста?'],['Parla inglese?','Вы говорите по-английски?']];
 const $=id=>document.getElementById(id);
-function normalize(p,i){return {id:typeof p.id==='string'?p.id:crypto.randomUUID(),it:String(p.it||''),ru:String(p.ru||''),transcription:String(p.transcription||'').slice(0,2000),cat:String(p.cat||'Общение').slice(0,60),reps:Math.max(0,Number(p.reps)||0),interval:Math.max(0,Number(p.interval)||0),ease:Math.max(1.3,Number(p.ease)||2.5),due:Math.max(0,Number(p.due)||0),easyStreak:Math.max(0,Number(p.easyStreak)||0),lastGrade:[0,1,2,3].includes(p.lastGrade)?p.lastGrade:null,lapses:Math.max(0,Number(p.lapses)||0)}}
+function normalize(p,i){return {id:typeof p.id==='string'?p.id:crypto.randomUUID(),it:String(p.it||''),ru:String(p.ru||''),transcription:String(p.transcription||'').slice(0,2000),cat:String(p.cat||'Общение').slice(0,60),folder:String(p.folder||'').trim().slice(0,60),reps:Math.max(0,Number(p.reps)||0),interval:Math.max(0,Number(p.interval)||0),ease:Math.max(1.3,Number(p.ease)||2.5),due:Math.max(0,Number(p.due)||0),easyStreak:Math.max(0,Number(p.easyStreak)||0),lastGrade:[0,1,2,3].includes(p.lastGrade)?p.lastGrade:null,lapses:Math.max(0,Number(p.lapses)||0)}}
 function read(){try{let stored=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(stored))return stored.map(normalize)}catch{}try{let old=JSON.parse(localStorage.getItem(OLD));if(Array.isArray(old))return old.map(normalize)}catch{}return starters.map(([it,ru])=>normalize({it,ru,cat:'Общение'}))}
-let activeTab='library',editingId=null,retryReviewId=null;
+let activeTab='library',editingId=null,retryReviewId=null,selectedFolder=null,practiceFolder=null;
+try{const folder=JSON.parse(localStorage.getItem('italiano_folder_selection'));if(folder===null||typeof folder==='string')selectedFolder=folder}catch{}
 let phrases=read(), reviewIds=[],reviewIndex=0,practiceOnly=false,installPrompt=null,practicePool=new Map(),practiceTotal=0,practiceDone=0;
 function save(){try{localStorage.setItem(KEY,JSON.stringify(phrases));syncReminders()}catch{toast('Не удалось сохранить. Сделайте экспорт JSON.')}}
 function toast(msg){let t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(window._toastTimer);window._toastTimer=setTimeout(()=>t.style.display='none',2800)}
@@ -41,15 +42,43 @@ if('speechSynthesis' in window){
   speechSynthesis.addEventListener('voiceschanged',refreshSpeechVoice);
 }
 function dueLabel(p){if(p.reps===0&&p.due===0)return 'Новая';let diff=p.due-Date.now();if(diff<=0)return 'Повторить сейчас';if(diff<DAY)return 'Через '+Math.max(1,Math.ceil(diff/MIN))+' мин';return 'Через '+Math.ceil(diff/DAY)+' дн'}
+function folderLabel(folder){return folder===null?'Все папки':folder||'Без папки'}
+function inFolder(p,folder){return folder===null||p.folder===folder}
+function practicePhrases(){return phrases.filter(p=>inFolder(p,selectedFolder)&&(selectedFolder!==null||p.easyStreak<3))}
+function renderFolderControls(){
+  const counts=new Map();for(const p of phrases)counts.set(p.folder,(counts.get(p.folder)||0)+1);
+  const folders=[...counts.keys()].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
+  if(selectedFolder!==null&&selectedFolder!==''&&!folders.includes(selectedFolder))selectedFolder=null;
+  for(const id of ['libraryFolder','practiceFolder']){
+    const select=$(id);select.replaceChildren();
+    for(const folder of [null,'',...folders]){
+      const count=folder===null?phrases.length:counts.get(folder)||0;
+      const option=node('option','',folderLabel(folder)+' · '+count);
+      option.value=folder===null?'all':'folder:'+folder;select.append(option);
+    }
+    select.value=selectedFolder===null?'all':'folder:'+selectedFolder;
+  }
+  $('folderNames').replaceChildren(...folders.map(folder=>{const option=node('option');option.value=folder;return option}));
+  $('practiceAny').disabled=practicePhrases().length===0;
+}
+function selectFolder(value){
+  selectedFolder=value==='all'?null:value.slice('folder:'.length);
+  localStorage.setItem('italiano_folder_selection',JSON.stringify(selectedFolder));
+  renderLibrary();
+  if(editingId===null)$('newFolder').value=selectedFolder||'';
+  if(practiceOnly)resetReview();
+}
 function renderLibrary(){
+  renderFolderControls();
   const list=$('phraseList');list.replaceChildren();
   const q=$('search').value.toLocaleLowerCase().trim();
-  const found=phrases.filter(p=>(p.it+' '+p.ru+' '+p.transcription+' '+p.cat).toLocaleLowerCase().includes(q));
-  $('phraseCount').textContent=phrases.length+' фраз';
+  const found=phrases.filter(p=>inFolder(p,selectedFolder)&&(p.it+' '+p.ru+' '+p.transcription+' '+p.cat+' '+p.folder).toLocaleLowerCase().includes(q));
+  $('phraseCount').textContent=phrases.filter(p=>inFolder(p,selectedFolder)).length+' фраз';
   if(!found.length){list.append(node('div','empty','Фраз не найдено'));return}
   for(const p of found){
     const card=node('article','card'),top=node('div','row');
-    top.append(node('span','pill',p.cat),node('span','sub',dueLabel(p)));
+    const labels=node('div','phrase-labels');labels.append(node('span','pill',p.cat));if(p.folder)labels.append(node('span','pill folder-pill','📁 '+p.folder));
+    top.append(labels,node('span','sub',dueLabel(p)));
     card.append(top,node('div','italian',p.it));
     if(p.transcription)card.append(node('div','transcription',p.transcription));
     card.append(node('div','translation',p.ru));
@@ -64,7 +93,7 @@ function dueList(){let now=Date.now();return phrases.filter(p=>p.due<=now).sort(
 function stats(){$('dueCount').textContent=dueList().length;$('learnedCount').textContent=phrases.filter(p=>p.reps>0).length;$('totalCount').textContent=phrases.length}
 function practiceWeight(p){return p.lastGrade===0?8:p.lastGrade===1?4:p.lastGrade===2?2:1}
 function pickPractice(previous){let entries=[...practicePool];if(entries.length>1)entries=entries.filter(([id])=>id!==previous);let choice=Math.random()*entries.reduce((sum,[,weight])=>sum+weight,0);let id=entries.find(([,weight])=>(choice-=weight)<0)?.[0];reviewIds=id?[id]:[];reviewIndex=0}
-function resetReview(){retryReviewId=null;if(practiceOnly){practicePool=new Map(phrases.filter(p=>p.easyStreak<3).map(p=>[p.id,practiceWeight(p)]));practiceTotal=practicePool.size;practiceDone=0;pickPractice()}else{reviewIds=dueList();reviewIndex=0}showReview()}
+function resetReview(){retryReviewId=null;if(practiceOnly){practiceFolder=selectedFolder;practicePool=new Map(practicePhrases().map(p=>[p.id,practiceWeight(p)]));practiceTotal=practicePool.size;practiceDone=0;pickPractice()}else{reviewIds=dueList();reviewIndex=0}showReview()}
 
 function current(){return phrases.find(p=>p.id===reviewIds[reviewIndex])}
 function reviewIsActive(){return activeTab==='review'&&document.visibilityState==='visible'}
@@ -80,7 +109,26 @@ function refreshReviewQueue(){
   else if(current())$('reviewPosition').textContent=(reviewIndex+1)+' / '+reviewIds.length;
 }
 
-function showReview(){stats();let p=current();if(!p){$('emptyTitle').textContent=practiceOnly?'Тренировка завершена! 🎉':'На сегодня всё! 🎉';$('emptyHint').textContent=practiceOnly?'Все фразы этой сессии отмечены как «Легко». Устойчиво выученные фразы пропущены.':'Следующие повторения появятся здесь, когда придёт время.';$('reviewCard').classList.add('hidden');$('reviewEmpty').classList.remove('hidden');return}$('reviewCard').classList.remove('hidden');$('reviewEmpty').classList.add('hidden');$('reviewStatus').textContent=practiceOnly?'Свободная тренировка':(p.id===retryReviewId?'Закрепление':p.reps?'Повторение':'Новая фраза');$('reviewPosition').textContent=practiceOnly?'Легко: '+practiceDone+' / '+practiceTotal:(reviewIndex+1)+' / '+reviewIds.length;$('question').textContent=p.ru;$('answerText').textContent=p.it;$('answerTranscription').textContent=p.transcription;$('answerTranscription').classList.toggle('hidden',!p.transcription);$('answer').classList.add('hidden');$('showAnswer').classList.remove('hidden')}
+function showReview(){
+  $('practiceAny').textContent=practiceOnly?'Начать заново':selectedFolder===null?'Потренироваться без изменения графика':'Тренировать папку';
+  stats();const p=current();
+  if(!p){
+    $('emptyTitle').textContent=practiceOnly?(practiceTotal?'Тренировка завершена! 🎉':'Нет фраз для тренировки'):'На сегодня всё! 🎉';
+    let hint='Следующие повторения появятся здесь, когда придёт время.';
+    if(practiceOnly){
+      if(!practiceTotal)hint=practiceFolder===null?'Добавьте фразы или выберите конкретную папку, чтобы повторить уже выученные.':'В папке «'+folderLabel(practiceFolder)+'» пока нет фраз.';
+      else hint=practiceFolder===null?'Все фразы этой сессии отмечены как «Легко». Устойчиво выученные фразы пропущены.':'Все '+practiceTotal+' фраз папки «'+folderLabel(practiceFolder)+'» отмечены как «Легко».';
+    }
+    $('emptyHint').textContent=hint;
+    $('reviewCard').classList.add('hidden');$('reviewEmpty').classList.remove('hidden');return;
+  }
+  $('reviewCard').classList.remove('hidden');$('reviewEmpty').classList.add('hidden');
+  $('reviewStatus').textContent=practiceOnly?'Тренировка · '+folderLabel(practiceFolder):(p.id===retryReviewId?'Закрепление':p.reps?'Повторение':'Новая фраза');
+  $('reviewPosition').textContent=practiceOnly?'Легко: '+practiceDone+' / '+practiceTotal:(reviewIndex+1)+' / '+reviewIds.length;
+  $('question').textContent=p.ru;$('answerText').textContent=p.it;
+  $('answerTranscription').textContent=p.transcription;$('answerTranscription').classList.toggle('hidden',!p.transcription);
+  $('answer').classList.add('hidden');$('showAnswer').classList.remove('hidden');
+}
 function schedule(p,grade){p.lastGrade=grade;p.easyStreak=grade===3?p.easyStreak+1:0;let now=Date.now();if(grade===0){p.reps=0;p.interval=0;p.lapses++;p.ease=Math.max(1.3,p.ease-.2);p.due=now+MIN;return}if(grade===1){p.reps=Math.max(0,p.reps-1);p.interval=0;p.ease=Math.max(1.3,p.ease-.15);p.due=now+10*MIN;return}let previous=p.interval;p.reps++;if(previous<1){p.interval=grade===3?3:1}else if(previous<3){p.interval=grade===3?7:3}else{p.interval=Math.max(previous+1,Math.round(previous*p.ease*(grade===3?1.3:1)))}p.ease=Math.max(1.3,p.ease+(grade===3?.12:0));p.due=now+p.interval*DAY}
 function grade(g){
   const p=current();if(!p)return;
@@ -99,14 +147,15 @@ function grade(g){
 }
 $('showAnswer').onclick=()=>{$('answer').classList.remove('hidden');$('showAnswer').classList.add('hidden')};$('playAnswer').onclick=()=>{let p=current();if(p)speak(p.it)};$('again').onclick=()=>grade(0);$('hard').onclick=()=>grade(1);$('good').onclick=()=>grade(2);$('easy').onclick=()=>grade(3);
 $('practiceAny').onclick=()=>{practiceOnly=true;resetReview()};$('search').oninput=renderLibrary;
+$('libraryFolder').onchange=e=>selectFolder(e.target.value);$('practiceFolder').onchange=e=>selectFolder(e.target.value);
 document.querySelectorAll('[data-tab]').forEach(btn=>btn.onclick=()=>{activeTab=btn.dataset.tab;for(let id of ['library','review','manage'])$(id).classList.toggle('hidden',id!==btn.dataset.tab);document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b===btn));if(btn.dataset.tab==='review'){practiceOnly=false;resetReview()}if(btn.dataset.tab==='library')renderLibrary();if(typeof updateReviewActivity==='function')updateReviewActivity()});
 function resetPhraseForm(){
-  editingId=null;$('addForm').reset();$('newCat').value='Мои фразы';
+  editingId=null;$('addForm').reset();$('newCat').value='Мои фразы';$('newFolder').value=selectedFolder||'';
   $('phraseFormTitle').textContent='Добавить фразу';$('savePhrase').textContent='Добавить';$('cancelEdit').classList.add('hidden');
 }
 function editPhrase(p){
   editingId=p.id;
-  $('newIt').value=p.it;$('newRu').value=p.ru;$('newTranscription').value=p.transcription;$('newCat').value=p.cat;
+  $('newIt').value=p.it;$('newRu').value=p.ru;$('newTranscription').value=p.transcription;$('newCat').value=p.cat;$('newFolder').value=p.folder;
   $('phraseFormTitle').textContent='Изменить фразу';$('savePhrase').textContent='Сохранить изменения';$('cancelEdit').classList.remove('hidden');
   document.querySelector('[data-tab="manage"]').click();
   $('addForm').scrollIntoView?.({behavior:'smooth',block:'start'});
@@ -116,20 +165,21 @@ $('addForm').onsubmit=e=>{
   e.preventDefault();
   const it=$('newIt').value.trim(),ru=$('newRu').value.trim(),transcription=$('newTranscription').value.trim(),cat=$('newCat').value.trim()||'Мои фразы';
   if(!it||!ru)return;
+  const folder=$('newFolder').value.trim();
   const editing=editingId!==null;
   if(editing){
     const p=phrases.find(p=>p.id===editingId);
     if(!p){resetPhraseForm();toast('Эта фраза уже удалена');return}
-    Object.assign(p,{it,ru,transcription,cat});
-  }else phrases.push(normalize({it,ru,transcription,cat}));
-  save();resetPhraseForm();renderLibrary();resetReview();toast(editing?'Фраза изменена':'Фраза добавлена');
+    Object.assign(p,{it,ru,transcription,cat,folder});
+  }else phrases.push(normalize({it,ru,transcription,cat,folder}));
+  save();renderLibrary();resetPhraseForm();if(!editing)$('newFolder').value=folder;resetReview();toast(editing?'Фраза изменена':'Фраза добавлена');
 };
-$('export').onclick=()=>{let blob=new Blob([JSON.stringify({version:3,phrases},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='il-mio-italiano-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
-$('import').onclick=()=>$('file').click();$('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let obj=JSON.parse(await f.text()),items=Array.isArray(obj)?obj:obj.phrases;if(!Array.isArray(items)||items.length>10000||!items.every(p=>p&&typeof p.it==='string'&&typeof p.ru==='string'&&p.it.length<=2000&&p.ru.length<=2000&&(p.transcription===undefined||(typeof p.transcription==='string'&&p.transcription.length<=2000))))throw Error('Invalid');if(!confirm('Заменить текущий словарь импортированным?'))return;phrases=items.map(normalize);resetPhraseForm();save();renderLibrary();resetReview();toast('Импорт завершён')}catch{toast('Неверный формат резервной копии')}finally{e.target.value=''}};
+$('export').onclick=()=>{let blob=new Blob([JSON.stringify({version:4,phrases},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='il-mio-italiano-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
+$('import').onclick=()=>$('file').click();$('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let obj=JSON.parse(await f.text()),items=Array.isArray(obj)?obj:obj.phrases;if(!Array.isArray(items)||items.length>10000||!items.every(p=>p&&typeof p.it==='string'&&typeof p.ru==='string'&&p.it.length<=2000&&p.ru.length<=2000&&(p.transcription===undefined||(typeof p.transcription==='string'&&p.transcription.length<=2000))&&(p.folder===undefined||(typeof p.folder==='string'&&p.folder.length<=60))))throw Error('Invalid');if(!confirm('Заменить текущий словарь импортированным?'))return;phrases=items.map(normalize);resetPhraseForm();save();renderLibrary();resetReview();toast('Импорт завершён')}catch{toast('Неверный формат резервной копии')}finally{e.target.value=''}};
 $('speechRate').value=localStorage.getItem('italiano_rate')||'.85';$('speechRate').onchange=e=>localStorage.setItem('italiano_rate',e.target.value);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').classList.remove('hidden')});$('install').onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('install').classList.add('hidden')};
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
-renderLibrary();resetReview();
+renderLibrary();resetReview();$('newFolder').value=selectedFolder||'';
 
 setInterval(refreshReviewQueue,5000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshReviewQueue()});
