@@ -11,7 +11,7 @@ function app(options={}){
    const classes=new Set();
    elements.set(id,{value:'',classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
  }return elements.get(id)};
- const tabs=['library','review','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
+ const tabs=['library','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
  const listen=(name,handler)=>{const handlers=events.get(name)||[];handlers.push(handler);events.set(name,handlers)};
  const document={visibilityState:'visible',getElementById:element,querySelectorAll:()=>tabs,querySelector:selector=>tabs.find(tab=>selector.includes(tab.dataset.tab)),createElement:()=>element(Symbol()),addEventListener:listen};
  const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(){},clearTimeout(){},syncReminders(){},confirm:()=>true,Blob,URL:{createObjectURL:blob=>{backup=blob;return 'blob:test'},revokeObjectURL(){}},console});
@@ -217,4 +217,34 @@ test('returning to sections preserves training choice and search finds matching 
  run("$('search').value='grazie';renderLibrary()");assert.equal(run("$('phraseList').children.length"),1);
  assert.equal(run("$('phraseList').children[0].children[0].textContent"),'Урок 2');
  assert.equal(run("normalize({folder:'Фразы без раздела'}).folder"),'');
+});
+
+test('section browsing and practice share one tab with a return to the same phrase list',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 1'}),normalize({id:'c',folder:'Урок 2'})];selectFolder('folder:Урок 1')");
+ assert.equal(run('reviewIsActive()'),false);
+ assert.equal(run("$('sectionContent').classList.contains('hidden')"),false);
+ run("$('trainSection').onclick()");
+ assert.equal(run('activeTab'),'library');assert.equal(run('studySession'),true);assert.equal(run('reviewIsActive()'),true);
+ assert.equal(run("$('review').classList.contains('hidden')"),false);
+ assert.equal(run("$('sectionContent').classList.contains('hidden')"),true);
+ assert.equal(run('practiceTotal'),2);
+ run("$('backToSections').onclick()");
+ assert.equal(run('studySession'),false);assert.equal(run('reviewIsActive()'),false);
+ assert.equal(run('librarySection'),'Урок 1');assert.equal(run("$('phraseList').children.length"),2);
+ run("$('backToSections').onclick()");assert.equal(run('librarySection'),null);
+});
+test('scheduled review launches from the shared page and from notifications without a review tab',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 2'})];renderLibrary();$('startScheduled').onclick()");
+ assert.equal(run('activeTab'),'library');assert.equal(run('studySession'),true);assert.equal(run('practiceOnly'),false);assert.equal(run('reviewIds.length'),2);
+ run("$('showAnswer').onclick();openReview()");assert.equal(run("$('answer').classList.contains('hidden')"),false);
+ run("$('backToSections').onclick();selectFolder('folder:Урок 1');$('trainSection').onclick();openReview()");
+ assert.equal(run('practiceOnly'),false);assert.equal(run('reviewIds.length'),2);assert.equal(run('librarySection'),null);
+});
+test('scheduled summary updates while browsing and completed section practice can restart',()=>{
+ const run=app();run("phrases=[normalize({id:'a',folder:'Урок 1',due:Date.now()+1000})];renderLibrary();refreshReviewQueue()");
+ assert.equal(run("$('startScheduled').disabled"),true);
+ run.advance(1500);run('refreshReviewQueue()');assert.equal(run("$('startScheduled').disabled"),false);
+ run("selectFolder('folder:Урок 1');$('trainSection').onclick();grade(3)");
+ assert.equal(run('current()'),undefined);assert.equal(run("$('practiceAny').classList.contains('hidden')"),false);
+ run("$('practiceAny').onclick()");assert.equal(run('practiceTotal'),1);assert.equal(run('practiceDone'),0);assert.equal(run('current().id'),'a');
 });
