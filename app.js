@@ -7,7 +7,7 @@ function read(){try{let stored=JSON.parse(localStorage.getItem(KEY));if(Array.is
 let activeTab='library',editingId=null,retryReviewId=null,selectedFolder=null,practiceFolder=null,librarySection=null,studySession=false;
 try{const folder=JSON.parse(localStorage.getItem('italiano_folder_selection'));if(folder===null||typeof folder==='string')selectedFolder=folder}catch{}
 let phrases=read(), reviewIds=[],reviewIndex=0,practiceOnly=false,installPrompt=null,practicePool=new Map(),practiceTotal=0,practiceDone=0;
-function save(){try{localStorage.setItem(KEY,JSON.stringify(phrases));syncReminders()}catch{toast('Не удалось сохранить. Сделайте экспорт JSON.')}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(phrases));syncReminders();return true}catch{toast('Не удалось сохранить. Сделайте экспорт JSON.');return false}}
 function toast(msg){let t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(window._toastTimer);window._toastTimer=setTimeout(()=>t.style.display='none',2800)}
 function node(tag,cls,text){let e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 let italianVoice=null,speechSequence=0,activeSpeech=null;
@@ -74,6 +74,7 @@ function renderLibrary(){
   $('backToSections').classList.toggle('hidden',overview&&!studySession);
   $('backToSections').textContent=studySession&&librarySection!==null?'← К фразам раздела':'← К разделам';
   $('trainSection').classList.toggle('hidden',overview||studySession);
+  $('deleteSection').classList.toggle('hidden',overview||studySession);
   $('sectionIntro').classList.toggle('hidden',!overview);
   if(overview){
     const sections=new Map();
@@ -193,6 +194,27 @@ function stopStudy(){
 $('practiceAny').onclick=()=>startStudy(true);$('search').oninput=renderLibrary;
 $('backToSections').onclick=()=>{if(studySession)stopStudy();else{librarySection=null;renderLibrary()}};
 $('trainSection').onclick=()=>{if(librarySection===null)return;selectedFolder=librarySection;startStudy(true)};
+function removeCurrentSection(){
+  if(librarySection===null||studySession)return;
+  const section=librarySection;
+  const count=phrases.filter(p=>p.folder===section).length;
+  if(count&&!confirm('Удалить раздел «'+folderLabel(section)+'»?\n\nВ разделе фраз: '+count+'. Все они будут удалены вместе с прогрессом изучения. Это действие нельзя отменить.'))return;
+  const previous=phrases;
+  phrases=phrases.filter(p=>p.folder!==section);
+  if(!save()){phrases=previous;return}
+  librarySection=null;practiceFolder=null;studySession=false;practiceOnly=false;
+  practicePool.clear();practiceTotal=0;practiceDone=0;
+  if(selectedFolder===section){
+    selectedFolder=null;
+    try{localStorage.setItem('italiano_folder_selection','null')}catch{}
+  }
+  if(editingId!==null&&!phrases.some(p=>p.id===editingId))resetPhraseForm();
+  else if(editingId===null&&normalizeFolder($('newFolder').value)===section)$('newFolder').value='';
+  $('search').value='';
+  resetReview();renderLibrary();toast('Раздел удалён');
+  if(typeof updateReviewActivity==='function')updateReviewActivity();
+}
+$('deleteSection').onclick=removeCurrentSection;
 document.querySelectorAll('[data-tab]').forEach(btn=>btn.onclick=()=>{
   showTab(btn.dataset.tab);
   if(btn.dataset.tab==='library'){studySession=false;practiceOnly=false;librarySection=null;resetReview();renderLibrary()}

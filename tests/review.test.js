@@ -271,3 +271,34 @@ test('idle overview has no scheduled card, including when opened from a stale no
  assert.equal(run("$('review').classList.contains('hidden')"),true);
  assert.equal(run("$('sectionContent').classList.contains('hidden')"),false);
 });
+
+test('canceling section deletion keeps every phrase, selection and progress intact',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'a',it:'Ciao',folder:'Урок 1',reps:4,due:12345}),normalize({id:'b',it:'Grazie',folder:'Урок 1'}),normalize({id:'c',folder:'Урок 2'})];selectFolder('folder:Урок 1');$('search').value='ciao';renderLibrary();globalThis.original=JSON.stringify(phrases);confirm=message=>{globalThis.warning=message;return false};$('deleteSection').onclick()");
+ assert.equal(run('JSON.stringify(phrases)===original'),true);
+ assert.equal(run('librarySection'),'Урок 1');assert.equal(run('selectedFolder'),'Урок 1');
+ assert.match(run('warning'),/В разделе фраз: 2/);assert.match(run('warning'),/прогрессом/);
+ assert.equal(run("$('search').value"),'ciao');
+});
+test('confirmed deletion removes the whole section despite search, saves other progress and refreshes reminders',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'a',it:'Ciao',folder:'Урок 1'}),normalize({id:'b',it:'Grazie',folder:'Урок 1'}),normalize({id:'c',folder:'Урок 2',reps:5,interval:7,due:12345})];selectFolder('folder:Урок 1');$('search').value='ciao';renderLibrary();globalThis.other=JSON.stringify(phrases[2]);globalThis.syncs=0;syncReminders=()=>{syncs++};$('deleteSection').onclick()");
+ assert.equal(run('phrases.length'),1);assert.equal(run('JSON.stringify(phrases[0])===other'),true);
+ assert.equal(run('syncs'),1);assert.equal(run('librarySection'),null);assert.equal(run('selectedFolder'),null);
+ assert.equal(run("$('search').value"),'');assert.equal(run("$('newFolder').value"),'');
+ assert.equal(run("$('deleteSection').classList.contains('hidden')"),true);
+ assert.equal(JSON.parse(run.stored.get('italiano_pwa_v1')).length,1);
+ assert.equal(run("reviewIds.includes('a')||reviewIds.includes('b')"),false);
+ assert.equal(run("$('folderNames').children.some(option=>option.value==='Урок 1')"),false);
+});
+test('deleting unassigned phrases is limited to that section and clears a deleted edit draft',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'unassigned',it:'Ciao',ru:'Привет'}),normalize({id:'kept',folder:'Урок 1'})];editPhrase(phrases[0]);selectFolder('folder:');$('deleteSection').onclick()");
+ assert.equal(run('phrases.length'),1);assert.equal(run('phrases[0].id'),'kept');assert.equal(run('editingId'),null);
+});
+test('failed persistence rolls section deletion back without updating reminders',()=>{
+ const run=app();
+ run("phrases=[normalize({id:'a',folder:'Урок 1'})];selectFolder('folder:Урок 1');globalThis.syncs=0;syncReminders=()=>{syncs++};localStorage.setItem=()=>{throw Error('Quota exceeded')};$('deleteSection').onclick()");
+ assert.equal(run('phrases.length'),1);assert.equal(run('librarySection'),'Урок 1');assert.equal(run('syncs'),0);
+ assert.match(run("$('toast').textContent"),/Не удалось сохранить/);
+});
