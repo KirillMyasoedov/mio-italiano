@@ -381,3 +381,28 @@ test('holding the mouse does not rename a section; double click does',()=>{
  run.fireTimeouts(650);assert.equal(run('sectionRename'),null);
  run("$('libraryTitle').ondblclick({})");assert.equal(run('sectionRename.section'),'Урок 1');
 });
+
+
+test('practice returns hard phrases after 2–4 other cards and good phrases after 6–10',()=>{
+ for(const [gradeValue,min,max] of [[1,2,4],[2,6,10]]){
+  for(let attempt=0;attempt<20;attempt++){
+   const run=app();run("phrases=Array.from({length:30},(_,i)=>normalize({id:String(i)}));practiceOnly=true;resetReview();globalThis.target=current().id;globalThis.original=JSON.stringify(phrases)");
+   run(`grade(${gradeValue})`);let gap=0;
+   while(run('current().id!==target')&&gap<30){run('grade(3)');gap++}
+   assert.ok(gap>=min&&gap<=max,`grade ${gradeValue}: ${gap} intervening cards`);
+   assert.equal(run('JSON.stringify(phrases)===original'),true);
+  }
+ }
+});
+test('hard phrases return promptly even when every card is marked hard',()=>{
+ const run=app();run("phrases=Array.from({length:30},(_,i)=>normalize({id:String(i)}));practiceOnly=true;resetReview();globalThis.target=current().id;grade(1)");
+ let gap=0;while(run('current().id!==target')&&gap<30){run('grade(1)');gap++}
+ assert.ok(gap>=2&&gap<=4,`hard card returned after ${gap} other cards`);
+});
+test('small practice pools shorten gaps and easy removes pending returns',()=>{
+ const run=app();run("phrases=[normalize({id:'a'}),normalize({id:'b'})];practiceOnly=true;resetReview();globalThis.first=current().id;grade(1);grade(2)");
+ assert.equal(run('current().id===first'),true);
+ run('grade(3)');assert.equal(run('practiceReturns.has(first)'),false);
+ run('grade(1)');assert.notEqual(run('current().id'),run('first'));
+ run('grade(3)');assert.equal(run('current()'),undefined);assert.equal(run('practiceReturns.size'),0);
+});

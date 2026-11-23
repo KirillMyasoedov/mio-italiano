@@ -5,6 +5,7 @@ const $=id=>document.getElementById(id);
 function normalize(p,i){return {id:typeof p.id==='string'?p.id:crypto.randomUUID(),it:String(p.it||''),ru:String(p.ru||''),transcription:String(p.transcription||'').slice(0,2000),cat:String(p.cat||'Общение').slice(0,60),folder:normalizeFolder(p.folder),reps:Math.max(0,Number(p.reps)||0),interval:Math.max(0,Number(p.interval)||0),ease:Math.max(1.3,Number(p.ease)||2.5),due:Math.max(0,Number(p.due)||0),easyStreak:Math.max(0,Number(p.easyStreak)||0),lastGrade:[0,1,2,3].includes(p.lastGrade)?p.lastGrade:null,lapses:Math.max(0,Number(p.lapses)||0)}}
 function read(){try{let stored=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(stored))return stored.map(normalize)}catch{}try{let old=JSON.parse(localStorage.getItem(OLD));if(Array.isArray(old))return old.map(normalize)}catch{}return starters.map(([it,ru])=>normalize({it,ru,cat:'Общение'}))}
 let sectionRename=null,titleHold=null;
+let practiceStep=0,practiceReturns=new Map();
 let activeTab='library',editingId=null,retryReviewId=null,selectedFolder=null,practiceFolder=null,librarySection=null,studySession=false;
 try{const folder=JSON.parse(localStorage.getItem('italiano_folder_selection'));if(folder===null||typeof folder==='string')selectedFolder=folder}catch{}
 let phrases=read(), reviewIds=[],reviewIndex=0,practiceOnly=false,installPrompt=null,practicePool=new Map(),practiceTotal=0,practiceDone=0;
@@ -234,8 +235,23 @@ function updateReviewPlacement(){
   if(wasVisible!==visible&&typeof updateReviewActivity==='function')updateReviewActivity();
 }
 function practiceWeight(p){return p.lastGrade===0?8:p.lastGrade===1?4:p.lastGrade===2?2:1}
-function pickPractice(previous){let entries=[...practicePool];if(entries.length>1)entries=entries.filter(([id])=>id!==previous);let choice=Math.random()*entries.reduce((sum,[,weight])=>sum+weight,0);let id=entries.find(([,weight])=>(choice-=weight)<0)?.[0];reviewIds=id?[id]:[];reviewIndex=0}
-function resetReview(){retryReviewId=null;if(practiceOnly){practiceFolder=selectedFolder;practicePool=new Map(practicePhrases().map(p=>[p.id,practiceWeight(p)]));practiceTotal=practicePool.size;practiceDone=0;pickPractice()}else{reviewIds=dueList();reviewIndex=0}showReview()}
+function pickPractice(previous){
+  let entries=[...practicePool];
+  if(entries.length>1)entries=entries.filter(([id])=>id!==previous);
+  const pending=entries.filter(([id])=>practiceReturns.has(id))
+    .sort(([a],[b])=>practiceReturns.get(a)-practiceReturns.get(b));
+  const ready=pending.filter(([id])=>practiceReturns.get(id)<=practiceStep);
+  let id=ready[0]?.[0];
+  if(!id){
+    const unseen=entries.filter(([id])=>!practiceReturns.has(id));
+    if(unseen.length){
+      let choice=Math.random()*unseen.reduce((sum,[,weight])=>sum+weight,0);
+      id=unseen.find(([,weight])=>(choice-=weight)<0)?.[0];
+    }else id=pending[0]?.[0];
+  }
+  reviewIds=id?[id]:[];reviewIndex=0;
+}
+function resetReview(){retryReviewId=null;practiceStep=0;practiceReturns.clear();if(practiceOnly){practiceFolder=selectedFolder;practicePool=new Map(practicePhrases().map(p=>[p.id,practiceWeight(p)]));practiceTotal=practicePool.size;practiceDone=0;pickPractice()}else{reviewIds=dueList();reviewIndex=0}showReview()}
 
 function current(){return phrases.find(p=>p.id===reviewIds[reviewIndex])}
 function reviewIsActive(){return activeTab==='library'&&(studySession||inlineReviewVisible())&&document.visibilityState==='visible'}
@@ -283,8 +299,18 @@ function grade(g){
     else{retryReviewId=null;reviewIndex++}
     refreshReviewQueue();
   }else{
-    if(g===3){practicePool.delete(p.id);practiceDone++}
-    else practicePool.set(p.id,[8,4,2][g]);
+    practiceStep++;
+    if(g===3){practicePool.delete(p.id);practiceReturns.delete(p.id);practiceDone++}
+    else{
+      practicePool.set(p.id,[8,4,2][g]);
+      practiceReturns.delete(p.id);
+      const occupied=new Set(practiceReturns.values());
+      const min=g===1?2:g===2?6:0,max=g===1?4:g===2?10:0;
+      const available=Array.from({length:max-min+1},(_,i)=>practiceStep+min+i).filter(step=>!occupied.has(step));
+      let slot=available[Math.floor(Math.random()*available.length)]??practiceStep+min;
+      while(occupied.has(slot))slot++;
+      practiceReturns.set(p.id,slot);
+    }
     if(g===0){reviewIds=[p.id];reviewIndex=0}
     else pickPractice(p.id);
   }
