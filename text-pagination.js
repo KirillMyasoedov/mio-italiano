@@ -23,52 +23,26 @@ export function assignRules(pieces,result){
   for(const piece of pieces){ranges.push([offset,offset+piece.length]);offset+=piece.length}
   const rules=[...result.corrections.map(c=>({title:'Исправление',fragment:c.before+' → '+c.after,explanation:c.explanation,anchor:c.after})),...result.grammar.map(g=>({title:g.name,fragment:g.fragment,explanation:g.explanation,anchor:g.fragment}))];
   for(const rule of rules){
-    const start=full.indexOf(rule.anchor),index=start<0?0:ranges.findIndex(([from,to])=>start>=from&&start<to);
-    groups[Math.max(0,index)].push({...rule,general:start<0});
+    const matches=new Set();let start=rule.anchor?full.indexOf(rule.anchor):-1;
+    while(start>=0){
+      const end=start+rule.anchor.length;
+      ranges.forEach(([from,to],index)=>{if(start<to&&end>from)matches.add(index)});
+      start=full.indexOf(rule.anchor,start+Math.max(1,rule.anchor.length));
+    }
+    if(!matches.size)groups[0]?.push({...rule,general:true});
+    else for(const index of matches)groups[index].push({...rule,general:false});
   }
+
   return groups;
 }
-export function paginateRules(rules,fits){
-  const pages=[];let page=[];
-  for(const rule of rules){
-    if(fits([...page,rule])){page.push(rule);continue}
-    if(page.length){pages.push(page);page=[]}
-    if(fits([rule])){page.push(rule);continue}
-    if(fits([{...rule,explanation:''}])){
-      // Start the explanation on the same page as its citation whenever it fits.
-      const first=fittingPrefix(rule.explanation,text=>fits([{...rule,explanation:text}]));
-      pages.push([{...rule,explanation:first}]);
-      const remainder=rule.explanation.slice(first.length);
-      const base={...rule,fragment:'',explanation:'',continued:true};
-      const continuations=paginateText(remainder,text=>fits([{...base,explanation:text}]));
-      continuations.forEach((text,index)=>{const entry={...base,explanation:text};if(index===continuations.length-1)page=[entry];else pages.push([entry])});
-      continue;
-    }
-    // Very long citations or explanations also continue on the next page.
-    const longTitle=!fits([{...rule,fragment:'',explanation:'',continued:true}]);
-    const base={...rule,title:longTitle?'Разбор':rule.title,fragment:'',explanation:'',continued:true};
-    let continuation=false;
-    for(const field of longTitle?['title','fragment','explanation']:['fragment','explanation']){
-      for(const value of paginateText(rule[field],text=>fits([{...base,[field]:text}]))){
-        const part={...base,[field]:value,continued:continuation};continuation=true;
-        if(page.length&&!fits([...page,part])){pages.push(page);page=[]}
-        page.push(part);
-      }
-    }
-  }
-  if(page.length)pages.push(page);return pages.length?pages:[[]];
-}
-export function buildReadingPages(record,fitsText,fitsRules){
+export function buildReadingPages(record,fitsText){
   const pages=[];
   record.parts.forEach(({result},partIndex)=>{
     // The Russian translation is kept intact as reading pages; grammar quotes refer
     // to the following Italian pages, avoiding guessed sentence alignment.
     if(record.analyzedDirection==='it-ru')for(const text of paginateText(result.translation,t=>fitsText(t,true)))pages.push({text,italian:'',rules:[],translationOnly:true,partIndex});
     const pieces=paginateText(result.italian,t=>fitsText(t,false)),groups=assignRules(pieces,result);
-    pieces.forEach((text,index)=>{
-      const rulePages=paginateRules(groups[index],rules=>fitsRules(text,rules));
-      rulePages.forEach((rules,continuation)=>pages.push({text,italian:text,rules,partIndex,continuation:continuation>0,translationOnly:false}));
-    });
+    pieces.forEach((text,index)=>pages.push({text,italian:text,rules:groups[index],partIndex,translationOnly:false}));
   });
   return pages;
 }

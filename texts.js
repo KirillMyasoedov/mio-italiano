@@ -84,10 +84,10 @@ function pageCard(page){
   card.append(resultBlock(title,page.text));
   if(page.italian){const listen=node('button','secondary','🔊 Слушать');listen.type='button';listen.onclick=()=>speak(page.italian);card.append(listen)}
   if(page.rules.length){
-    card.append(node('h3','',page.continuation?'Разбор · продолжение':'Грамматика и исправления'));
+    card.append(node('h3','','Грамматика и исправления'));
     const analysis=node('div','text-page-analysis');
     for(const rule of page.rules){
-      const item=node('div','text-rule');item.append(node('strong','',rule.title+(rule.general?' · общий разбор':'')+(rule.continued?' · продолжение':'')));
+      const item=node('div','text-rule');item.append(node('strong','',rule.title+(rule.general?' · общий разбор':'')));
       if(rule.fragment)item.append(node('p','text-prose',rule.fragment));
       if(rule.explanation)item.append(node('p','translation',rule.explanation));
       analysis.append(item);
@@ -103,16 +103,12 @@ function readingPages(record,list){
   const cached=readingPageCache.get(record.id);
   if(cached&&cached.key===key&&cached.parts===record.parts&&cached.count===record.parts.length)return cached.pages;
   const measure=node('div','text-pagination-measure');measure.style.width=width+'px';measure.setAttribute('aria-hidden','true');document.body.append(measure);
-  function fits(text,rules,translationOnly=false){
-    const card=pageCard({text,italian:translationOnly?'':text,rules,translationOnly});measure.replaceChildren(card);
-    return card.getBoundingClientRect().height<=height;
-  }
   try{
     const pages=buildReadingPages(record,(text,translationOnly)=>{
       const card=pageCard({text,italian:translationOnly?'':text,rules:[],translationOnly});measure.replaceChildren(card);
-      // Reserve room for an explanation on Italian pages.
-      return card.getBoundingClientRect().height<=height-(translationOnly?0:Math.min(200,height*.32));
-    },(text,rules)=>fits(text,rules));
+      // Only translation length determines pages; all its grammar stays below it.
+      return card.getBoundingClientRect().height<=height;
+    });
     readingPageCache.set(record.id,{key,parts:record.parts,count:record.parts.length,pages});return pages;
   }finally{measure.remove()}
 }
