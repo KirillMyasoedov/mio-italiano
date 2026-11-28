@@ -319,7 +319,7 @@ function grade(g){
 $('showAnswer').onclick=()=>{$('answer').classList.remove('hidden');$('showAnswer').classList.add('hidden')};$('playAnswer').onclick=()=>{let p=current();if(p)speak(p.it)};$('again').onclick=()=>grade(0);$('hard').onclick=()=>grade(1);$('good').onclick=()=>grade(2);$('easy').onclick=()=>grade(3);
 function showTab(tab){
   activeTab=tab;cancelSectionRename();
-  for(const id of ['library','manage'])$(id).classList.toggle('hidden',id!==tab);
+  for(const id of ['library','texts','manage'])$(id).classList.toggle('hidden',id!==tab);
   document.querySelectorAll('[data-tab]').forEach(button=>button.classList.toggle('active',button.dataset.tab===tab));
 }
 function startStudy(practice){
@@ -388,8 +388,33 @@ $('addForm').onsubmit=e=>{
   }else phrases.push(normalize({it,ru,transcription,cat,folder}));
   save();renderLibrary();resetPhraseForm();if(!editing)$('newFolder').value=folder;resetReview();toast(editing?'Фраза изменена':'Фраза добавлена');
 };
-$('export').onclick=()=>{let blob=new Blob([JSON.stringify({version:4,phrases},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='il-mio-italiano-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
-$('import').onclick=()=>$('file').click();$('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let obj=JSON.parse(await f.text()),items=Array.isArray(obj)?obj:obj.phrases;if(!Array.isArray(items)||items.length>10000||!items.every(p=>p&&typeof p.it==='string'&&typeof p.ru==='string'&&p.it.length<=2000&&p.ru.length<=2000&&(p.transcription===undefined||(typeof p.transcription==='string'&&p.transcription.length<=2000))&&(p.folder===undefined||(typeof p.folder==='string'&&p.folder.length<=60))))throw Error('Invalid');if(!confirm('Заменить текущий словарь импортированным?'))return;phrases=items.map(normalize);resetPhraseForm();save();renderLibrary();resetReview();toast('Импорт завершён')}catch{toast('Неверный формат резервной копии')}finally{e.target.value=''}};
+$('export').onclick=()=>{let blob=new Blob([JSON.stringify({version:5,phrases,texts:window.italianoTexts?.exportRecords()||[]},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='il-mio-italiano-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
+$('import').onclick=()=>$('file').click();
+$('file').onchange=async event=>{
+  const file=event.target.files[0];if(!file)return;
+  try{
+    const obj=JSON.parse(await file.text()),items=Array.isArray(obj)?obj:obj.phrases;
+    if(!Array.isArray(items)||items.length>10000||!items.every(p=>p&&typeof p.it==='string'&&typeof p.ru==='string'&&p.it.length<=2000&&p.ru.length<=2000&&(p.transcription===undefined||(typeof p.transcription==='string'&&p.transcription.length<=2000))&&(p.folder===undefined||(typeof p.folder==='string'&&p.folder.length<=60))))throw Error('Неверный формат фраз');
+    if(obj.texts!==undefined){
+      if(!Array.isArray(obj.texts))throw Error('Неверный список текстов');
+      if(!window.italianoTexts&&obj.texts.length)throw Error('Библиотека текстов ещё загружается. Повторите импорт.');
+      window.italianoTexts?.validateImport(obj.texts);
+    }
+    if(!confirm('Заменить текущий словарь'+(obj.texts!==undefined?' и тексты':'')+' из резервной копии?'))return;
+    const oldPhrases=phrases,oldTexts=window.italianoTexts?.exportRecords(),next=items.map(normalize);
+    try{
+      // Write both collections before updating the live UI or reminder schedule.
+      localStorage.setItem(KEY,JSON.stringify(next));
+      if(obj.texts!==undefined)window.italianoTexts?.importRecords(obj.texts);
+    }catch(error){
+      localStorage.setItem(KEY,JSON.stringify(oldPhrases));
+      if(oldTexts&&obj.texts!==undefined)window.italianoTexts?.importRecords(oldTexts);
+      throw error;
+    }
+    phrases=next;resetPhraseForm();syncReminders();renderLibrary();resetReview();toast('Импорт завершён');
+  }catch(error){toast('Импорт не выполнен. '+(error.message||'Проверьте формат и свободное место.'))}
+  finally{event.target.value=''}
+};
 $('speechRate').value=localStorage.getItem('italiano_rate')||'.85';$('speechRate').onchange=e=>localStorage.setItem('italiano_rate',e.target.value);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').classList.remove('hidden')});$('install').onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('install').classList.add('hidden')};
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
@@ -403,7 +428,7 @@ navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OPEN_
 // Keep browser/Android Back in sync with the screens inside the installed app.
 let navigating=false;
 const formFields=['newIt','newRu','newTranscription','newCat','newFolder'];
-function navigationView(){return {tab:activeTab,section:librarySection,study:studySession,edit:editingId}}
+function navigationView(){return {tab:activeTab,section:librarySection,study:studySession,edit:editingId,text:window.italianoTexts?.currentId??null}}
 function captureNavigation(){
   return {mioNavigation:1,view:navigationView(),selectedFolder,practiceFolder,practiceOnly,
     reviewIds:[...reviewIds],reviewIndex,practicePool:[...practicePool],practiceReturns:[...practiceReturns],practiceStep,practiceTotal,practiceDone,
@@ -434,7 +459,7 @@ function restoreNavigation(state){
   $('savePhrase').textContent=editingId===null?'Добавить':'Сохранить изменения';
   $('cancelEdit').classList.toggle('hidden',editingId===null);
   formFields.forEach((id,index)=>$(id).value=state.form[index]);$('search').value=state.search;
-  showTab(activeTab);renderLibrary();
+  showTab(activeTab);window.italianoTexts?.restore(state.view.text??null);renderLibrary();
   if(!practiceOnly)refreshReviewQueue();
   showReview();
   if(state.answer&&current()?.id===state.reviewIds[state.reviewIndex])$('showAnswer').onclick();

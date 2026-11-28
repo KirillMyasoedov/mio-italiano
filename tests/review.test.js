@@ -425,3 +425,14 @@ test('screen Back buttons use history and editing returns to its original sectio
  run("$('trainSection').onclick();$('backToSections').onclick()");assert.equal(run('studySession'),false);
  run("$('backToSections').onclick()");assert.equal(run('librarySection'),null);
 });
+
+test('invalid text backups cannot replace existing phrases',async()=>{
+ const run=app();run("globalThis.previous=JSON.stringify(phrases);window.italianoTexts={validateImport(){throw Error('Invalid text backup')},exportRecords(){return []}};$('file').files=[{text:async()=>JSON.stringify({version:5,phrases:[{it:'Nuovo',ru:'Новое'}],texts:[{}]})}]");
+ await run("$('file').onchange({target:$('file')})");assert.equal(run('JSON.stringify(phrases)===previous'),true);
+});
+test('older backups preserve text library; text storage failures roll phrase storage back',async()=>{
+ const run=app();run("globalThis.textImports=0;window.italianoTexts={exportRecords(){return []},validateImport(){},importRecords(){textImports++;throw Error('Quota exceeded')}};$('file').files=[{text:async()=>JSON.stringify({phrases:[{it:'Ciao',ru:'Привет'}]})}]");
+ await run("$('file').onchange({target:$('file')})");assert.equal(run('textImports'),0);assert.equal(run('phrases[0].it'),'Ciao');
+ run("globalThis.previous=JSON.stringify(phrases);$('file').files=[{text:async()=>JSON.stringify({version:5,phrases:[{it:'Nuovo',ru:'Новое'}],texts:[]})}]");
+ await run("$('file').onchange({target:$('file')})");assert.equal(run('JSON.stringify(phrases)===previous'),true);assert.equal(run('localStorage.getItem(KEY)===previous'),true);
+});

@@ -17,7 +17,7 @@ test('Cloudflare runtime persists device keys and executes alarms without an ope
   const options = {
     compatibilityDate: '2026-10-25',
     modulesRoot: fileURLToPath(new URL('..', import.meta.url)),
-    modules: ['cloudflare/worker.js', 'cloudflare/push.js', 'reminder-schedule.js', 'review-activity.js'].map(path => ({type: 'ESModule', path: fileURLToPath(new URL('../' + path, import.meta.url))})),
+    modules: ['cloudflare/worker.js', 'cloudflare/text-analysis.js', 'text-core.js', 'cloudflare/push.js', 'reminder-schedule.js', 'review-activity.js'].map(path => ({type: 'ESModule', path: fileURLToPath(new URL('../' + path, import.meta.url))})),
     durableObjects: {REMINDERS: {className: 'ReminderDevice', useSQLite: true}},
     resourcePersistencePath: directory,
     bindings: {ALLOWED_ORIGIN: origin},

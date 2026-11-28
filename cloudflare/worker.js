@@ -1,3 +1,4 @@
+import {analyzeText} from './text-analysis.js';
 import {validSubscription, pendingDue} from '../reminder-schedule.js';
 import {generateKeys, matchesKey, sendPush} from './push.js';
 import {applyReviewActivity, reviewActiveUntil} from '../review-activity.js';
@@ -23,13 +24,13 @@ export default {
       for (const [key, value] of Object.entries(cors)) result.headers.set(key, value);
       return result;
     };
-    if (!['/api/push-config', '/api/reminders', '/api/test', '/api/activity'].includes(path)) return finish(json({error: 'Not found'}, 404));
+    if (!['/api/push-config', '/api/reminders', '/api/test', '/api/activity', '/api/text-analysis'].includes(path)) return finish(json({error: 'Not found'}, 404));
     if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: cors});
     const token = request.headers.get('Authorization')?.match(/^Bearer ([a-zA-Z0-9-]{64,100})$/)?.[1];
     if (!token) return finish(json({error: 'Device token required'}, 401));
     if ((path === '/api/push-config' && request.method !== 'GET') ||
         (path === '/api/reminders' && !['PUT', 'DELETE'].includes(request.method)) ||
-        (['/api/test', '/api/activity'].includes(path) && request.method !== 'POST')) return finish(json({error: 'Method not allowed'}, 405));
+        (['/api/test', '/api/activity', '/api/text-analysis'].includes(path) && request.method !== 'POST')) return finish(json({error: 'Method not allowed'}, 405));
     if (['PUT', 'POST'].includes(request.method)) {
       if (!request.headers.get('Content-Type')?.startsWith('application/json')) return finish(json({error: 'JSON required'}, 415));
       // Bound the stream as well as Content-Length, which is not always sent.
@@ -47,6 +48,7 @@ export default {
       }
       request = new Request(request.url, {method: request.method, headers: request.headers, body: new Blob(chunks)});
     }
+    if(path === '/api/text-analysis')return finish(await analyzeText(request,env));
     const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
     const id = [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
     try {
