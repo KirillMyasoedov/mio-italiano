@@ -400,4 +400,71 @@ document.addEventListener('visibilitychange',()=>{cancelTitleHold();if(document.
 window.addEventListener('focus',refreshReviewQueue);
 function openReview(){if(activeTab==='library'&&librarySection===null&&!studySession&&!practiceOnly){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}else startStudy(false)}
 navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OPEN_REVIEW')openReview();if(e.data?.type==='REVIEW_DUE'){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}});
+// Keep browser/Android Back in sync with the screens inside the installed app.
+let navigating=false;
+const formFields=['newIt','newRu','newTranscription','newCat','newFolder'];
+function navigationView(){return {tab:activeTab,section:librarySection,study:studySession,edit:editingId}}
+function captureNavigation(){
+  return {mioNavigation:1,view:navigationView(),selectedFolder,practiceFolder,practiceOnly,
+    reviewIds:[...reviewIds],reviewIndex,practicePool:[...practicePool],practiceReturns:[...practiceReturns],practiceStep,practiceTotal,practiceDone,
+    search:$('search').value,form:formFields.map(id=>$(id).value),answer:!$('answer').classList.contains('hidden'),scroll:window.scrollY||0};
+}
+function navigate(action){
+  if(navigating)return action();
+  navigating=true;
+  try{
+    const previous=captureNavigation();
+    history.replaceState({...previous,parent:history.state?.parent},'');
+    action();
+    const next=captureNavigation();
+    if(JSON.stringify(next.view)!==JSON.stringify(previous.view))history.pushState({...next,parent:previous.view},'');
+  }finally{navigating=false}
+}
+function restoreNavigation(state){
+  if(!state?.mioNavigation)return;
+  closeFolderMenu();cancelSectionRename();
+  activeTab=state.view.tab;librarySection=state.view.section;selectedFolder=state.selectedFolder;
+  studySession=state.view.study;practiceOnly=state.practiceOnly;practiceFolder=state.practiceFolder;
+  reviewIds=state.reviewIds.filter(id=>phrases.some(p=>p.id===id));reviewIndex=Math.min(state.reviewIndex,reviewIds.length);
+  practicePool=new Map(state.practicePool.filter(([id])=>phrases.some(p=>p.id===id)));
+  practiceReturns=new Map(state.practiceReturns);practiceStep=state.practiceStep;practiceTotal=state.practiceTotal;practiceDone=state.practiceDone;
+  editingId=state.view.edit;
+  if(editingId!==null&&!phrases.some(p=>p.id===editingId))editingId=null;
+  $('phraseFormTitle').textContent=editingId===null?'Добавить фразу':'Изменить фразу';
+  $('savePhrase').textContent=editingId===null?'Добавить':'Сохранить изменения';
+  $('cancelEdit').classList.toggle('hidden',editingId===null);
+  formFields.forEach((id,index)=>$(id).value=state.form[index]);$('search').value=state.search;
+  showTab(activeTab);renderLibrary();
+  if(!practiceOnly)refreshReviewQueue();
+  showReview();
+  if(state.answer&&current()?.id===state.reviewIds[state.reviewIndex])$('showAnswer').onclick();
+  if(typeof updateReviewActivity==='function')updateReviewActivity();
+  window.scrollTo?.(0,state.scroll);
+}
+if(typeof history!=='undefined'){
+  // The entry screen is the root: Back there can still leave the app normally.
+  history.replaceState(captureNavigation(),'');
+  for(const name of ['selectFolder','startStudy','stopStudy','editPhrase']){
+    const original={selectFolder,startStudy,stopStudy,editPhrase}[name];
+    const wrapped=(...args)=>navigate(()=>original(...args));
+    if(name==='selectFolder')selectFolder=wrapped;
+    if(name==='startStudy')startStudy=wrapped;
+    if(name==='stopStudy')stopStudy=wrapped;
+    if(name==='editPhrase')editPhrase=wrapped;
+  }
+  document.querySelectorAll('[data-tab]').forEach(button=>{
+    const action=button.onclick;button.onclick=()=>navigate(action);
+  });
+  const parentAction=$('backToSections').onclick;
+  $('backToSections').onclick=()=>{
+    const parent=history.state?.parent;
+    const section=studySession?librarySection:null;
+    if(parent?.tab==='library'&&parent.section===section&&!parent.study)history.back();
+    else navigate(parentAction);
+  };
+  const cancelEdit=$('cancelEdit').onclick;
+  $('cancelEdit').onclick=()=>{if(history.state?.parent&&editingId!==null)history.back();else navigate(cancelEdit)};
+  window.addEventListener('popstate',event=>restoreNavigation(event.state));
+}
+
 if(location.hash==='#review')openReview();
