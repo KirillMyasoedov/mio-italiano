@@ -12,13 +12,13 @@ function app(options={}){
    const classes=new Set();
    elements.set(id,{value:'',setAttribute(name,value){this[name]=value},removeAttribute(name){delete this[name]},scrollIntoView(){},contains(){return false},classList:{add(name){classes.add(name)},remove(name){classes.delete(name)},toggle(name,hidden){hidden?classes.add(name):classes.delete(name)},contains:name=>classes.has(name)},children:[],focus(){},select(){},click(){this.onclick?.()},replaceChildren(...children){this.children=[...children]},append(...children){this.children.push(...children)},reset(){for(const name of ['newIt','newRu','newTranscription','newCat','newFolder'])element(name).value=''},style:{}});
  }return elements.get(id)};
- const tabs=['library','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
+ const tabs=['library','texts','manage'].map(id=>({...element('tab-'+id),dataset:{tab:id},click(){this.onclick()}}));
  const listen=(name,handler)=>{const handlers=events.get(name)||[];handlers.push(handler);events.set(name,handlers)};
  const document={visibilityState:'visible',getElementById:element,querySelectorAll:()=>tabs,querySelector:selector=>tabs.find(tab=>selector.includes(tab.dataset.tab)),createElement:()=>element(Symbol()),addEventListener:listen};
  const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(callback,delay){const id=++timeoutId;timeouts.set(id,{callback,delay});return id},clearTimeout(id){timeouts.delete(id)},syncReminders(){},confirm:()=>true,Blob,URL:{createObjectURL:blob=>{backup=blob;return 'blob:test'},revokeObjectURL(){}},console});
  if(options.history){
   const entries=[null];let index=0;
-  context.history={get state(){return entries[index]},replaceState(state){entries[index]=JSON.parse(JSON.stringify(state))},pushState(state){entries.splice(++index);entries.push(JSON.parse(JSON.stringify(state)))},back(){if(index>0){index--;for(const fn of events.get('popstate')||[])fn({state:entries[index]})}},forward(){if(index+1<entries.length){index++;for(const fn of events.get('popstate')||[])fn({state:entries[index]})}},get length(){return entries.length}};
+  context.history={get state(){return entries[index]},replaceState(state){entries[index]=JSON.parse(JSON.stringify(state))},pushState(state){entries.splice(++index);entries.push(JSON.parse(JSON.stringify(state)))},go(delta){const next=index+delta;if(next>=0&&next<entries.length){index=next;for(const fn of events.get('popstate')||[])fn({state:entries[index]})}},back(){this.go(-1)},forward(){this.go(1)},get length(){return entries.length}};
  }
  if(options.speech){context.speechSynthesis=options.speech;context.window.speechSynthesis=options.speech;context.SpeechSynthesisUtterance=class{constructor(text){this.text=text}}}
  vm.runInContext(readFileSync(new URL('../app.js',import.meta.url),'utf8'),context);
@@ -412,12 +412,12 @@ test('small practice pools shorten gaps and easy removes pending returns',()=>{
 });
 
 
-test('system Back returns from training to section and then overview, preserving progress across tabs',()=>{
- const run=app({history:true});run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 1'})];renderLibrary();selectFolder('folder:Урок 1');$('trainSection').onclick();grade(3);globalThis.remaining=practicePool.size;document.querySelector('[data-tab=manage]').click();history.back()");
- assert.equal(run('studySession'),true);assert.equal(run('practicePool.size'),run('remaining'));
- run('history.back()');assert.equal(run('studySession'),false);assert.equal(run('librarySection'),'Урок 1');
- run('history.back()');assert.equal(run('librarySection'),null);assert.equal(run('activeTab'),'library');
- assert.equal(run('history.length'),4);
+test('system Back follows hierarchy regardless of tab visit order',()=>{
+ const run=app({history:true});run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 1'})];renderLibrary();selectFolder('folder:Урок 1');$('trainSection').onclick();document.querySelector('[data-tab=manage]').click();history.back()");
+ assert.equal(run('studySession'),false);assert.equal(run('librarySection'),null);assert.equal(run('activeTab'),'library');
+ run("selectFolder('folder:Урок 1');$('trainSection').onclick();history.back()");
+ assert.equal(run('studySession'),false);assert.equal(run('librarySection'),'Урок 1');
+ run('history.back()');assert.equal(run('librarySection'),null);
 });
 test('screen Back buttons use history and editing returns to its original section',()=>{
  const run=app({history:true});run("phrases=[normalize({id:'a',folder:'Урок 1'})];renderLibrary();selectFolder('folder:Урок 1');editPhrase(phrases[0]);history.back()");
@@ -435,4 +435,17 @@ test('older backups preserve text library; text storage failures roll phrase sto
  await run("$('file').onchange({target:$('file')})");assert.equal(run('textImports'),0);assert.equal(run('phrases[0].it'),'Ciao');
  run("globalThis.previous=JSON.stringify(phrases);$('file').files=[{text:async()=>JSON.stringify({version:5,phrases:[{it:'Nuovo',ru:'Новое'}],texts:[]})}]");
  await run("$('file').onchange({target:$('file')})");assert.equal(run('JSON.stringify(phrases)===previous'),true);assert.equal(run('localStorage.getItem(KEY)===previous'),true);
+});
+
+
+test('tab switching never accumulates a chronological back stack',()=>{
+ const run=app({history:true});
+ for(let i=0;i<5;i++)run("document.querySelector('[data-tab=texts]').click();document.querySelector('[data-tab=manage]').click()");
+ assert.equal(run('history.state.mioDepth'),1);assert.equal(run('history.length'),2);
+ run('history.back()');assert.equal(run('activeTab'),'library');assert.equal(run('librarySection'),null);
+});
+test('forward resumes practice progress but the next Back still returns to its section',()=>{
+ const run=app({history:true});run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 1'})];selectFolder('folder:Урок 1');$('trainSection').onclick();grade(3);history.back();history.forward()");
+ assert.equal(run('studySession'),true);assert.equal(run('practiceDone'),1);assert.equal(run('practicePool.size'),1);
+ run('history.back()');assert.equal(run('studySession'),false);assert.equal(run('librarySection'),'Урок 1');
 });

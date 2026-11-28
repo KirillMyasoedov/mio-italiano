@@ -314,9 +314,9 @@ function grade(g){
     if(g===0){reviewIds=[p.id];reviewIndex=0}
     else pickPractice(p.id);
   }
-  showReview();renderLibrary();
+  showReview();renderLibrary();refreshNavigationState();
 }
-$('showAnswer').onclick=()=>{$('answer').classList.remove('hidden');$('showAnswer').classList.add('hidden')};$('playAnswer').onclick=()=>{let p=current();if(p)speak(p.it)};$('again').onclick=()=>grade(0);$('hard').onclick=()=>grade(1);$('good').onclick=()=>grade(2);$('easy').onclick=()=>grade(3);
+$('showAnswer').onclick=()=>{$('answer').classList.remove('hidden');$('showAnswer').classList.add('hidden');refreshNavigationState()};$('playAnswer').onclick=()=>{let p=current();if(p)speak(p.it)};$('again').onclick=()=>grade(0);$('hard').onclick=()=>grade(1);$('good').onclick=()=>grade(2);$('easy').onclick=()=>grade(3);
 function showTab(tab){
   activeTab=tab;cancelSectionRename();
   for(const id of ['library','texts','manage'])$(id).classList.toggle('hidden',id!==tab);
@@ -411,7 +411,7 @@ $('file').onchange=async event=>{
       if(oldTexts&&obj.texts!==undefined)window.italianoTexts?.importRecords(oldTexts);
       throw error;
     }
-    phrases=next;resetPhraseForm();syncReminders();renderLibrary();resetReview();toast('Импорт завершён');
+    phrases=next;resetPhraseForm();syncReminders();renderLibrary();resetReview();if(typeof history!=='undefined')syncNavigation(captureNavigation());toast('Импорт завершён');
   }catch(error){toast('Импорт не выполнен. '+(error.message||'Проверьте формат и свободное место.'))}
   finally{event.target.value=''}
 };
@@ -426,24 +426,62 @@ window.addEventListener('focus',refreshReviewQueue);
 function openReview(){if(activeTab==='library'&&librarySection===null&&!studySession&&!practiceOnly){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}else startStudy(false)}
 navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OPEN_REVIEW')openReview();if(e.data?.type==='REVIEW_DUE'){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}});
 // Keep browser/Android Back in sync with the screens inside the installed app.
-let navigating=false;
+let navigating=false,pendingNavigation=null;
 const formFields=['newIt','newRu','newTranscription','newCat','newFolder'];
-function navigationView(){return {tab:activeTab,section:librarySection,study:studySession,edit:editingId,text:window.italianoTexts?.currentId??null}}
+function navigationView(){return {tab:activeTab,section:activeTab==='library'?librarySection:null,study:activeTab==='library'&&studySession,edit:activeTab==='manage'?editingId:null,text:activeTab==='texts'?(window.italianoTexts?.currentId??null):null}}
 function captureNavigation(){
   return {mioNavigation:1,view:navigationView(),selectedFolder,practiceFolder,practiceOnly,
     reviewIds:[...reviewIds],reviewIndex,practicePool:[...practicePool],practiceReturns:[...practiceReturns],practiceStep,practiceTotal,practiceDone,
     search:$('search').value,form:formFields.map(id=>$(id).value),answer:!$('answer').classList.contains('hidden'),scroll:window.scrollY||0};
 }
+function hierarchyStates(current){
+  const root={...current,view:{tab:'library',section:null,study:false,edit:null,text:null},
+    practiceOnly:false,practiceFolder:null,reviewIds:dueList(),reviewIndex:0,practicePool:[],practiceReturns:[],practiceStep:0,practiceTotal:0,practiceDone:0,answer:false,scroll:0};
+  if(current.view.edit!==null)root.form=['','','','Мои фразы',current.selectedFolder||''];
+  const states=[root],view=current.view;
+  function section(folder){
+    if(folder!==null&&phrases.some(p=>p.folder===folder))states.push({...root,selectedFolder:folder,view:{...root.view,section:folder}});
+  }
+  if(view.tab==='library'){
+    section(view.section);
+    if(view.study)states.push(current);
+    else if(states.length>1)states[states.length-1]=current;
+    else states[0]=current;
+  }else if(view.tab==='texts'){
+    states.push({...root,view:{...root.view,tab:'texts'}});
+    if(view.text!==null)states.push(current);else states[states.length-1]=current;
+  }else if(view.tab==='manage'){
+    if(view.edit!==null)section(phrases.find(p=>p.id===view.edit)?.folder??null);
+    states.push(current);
+  }
+  return states;
+}
+function writeHierarchy(current){
+  hierarchyStates(current).forEach((state,depth)=>{
+    const entry={...state,mioHierarchy:1,mioDepth:depth};
+    if(depth===0)history.replaceState(entry,'');else history.pushState(entry,'');
+  });
+}
+function syncNavigation(current){
+  if(pendingNavigation){pendingNavigation=current;return}
+  const depth=history.state?.mioHierarchy===1?history.state.mioDepth:0;
+  if(depth>0){pendingNavigation=current;history.go(-depth)}else writeHierarchy(current);
+}
+function refreshNavigationState(){
+  if(navigating||typeof history==='undefined')return;
+  if(pendingNavigation){pendingNavigation=captureNavigation();return}
+  if(typeof history!=='undefined'&&!navigating&&!pendingNavigation&&history.state?.mioHierarchy===1)
+    history.replaceState({...captureNavigation(),mioHierarchy:1,mioDepth:history.state.mioDepth},'');
+}
 function navigate(action){
   if(navigating)return action();
   navigating=true;
-  try{
-    const previous=captureNavigation();
-    history.replaceState({...previous,parent:history.state?.parent},'');
-    action();
-    const next=captureNavigation();
-    if(JSON.stringify(next.view)!==JSON.stringify(previous.view))history.pushState({...next,parent:previous.view},'');
-  }finally{navigating=false}
+  try{action();if(typeof history!=='undefined')syncNavigation(captureNavigation())}
+  finally{navigating=false}
+}
+function backToParent(fallback){
+  if(typeof history!=='undefined'&&!pendingNavigation&&history.state?.mioHierarchy===1&&history.state.mioDepth>0)history.back();
+  else navigate(fallback);
 }
 function restoreNavigation(state){
   if(!state?.mioNavigation)return;
@@ -468,7 +506,9 @@ function restoreNavigation(state){
 }
 if(typeof history!=='undefined'){
   // The entry screen is the root: Back there can still leave the app normally.
-  history.replaceState(captureNavigation(),'');
+  const initial=captureNavigation();
+  if(history.state?.mioHierarchy===1&&history.state.mioDepth>0){pendingNavigation=initial;history.go(-history.state.mioDepth)}
+  else writeHierarchy(initial);
   for(const name of ['selectFolder','startStudy','stopStudy','editPhrase']){
     const original={selectFolder,startStudy,stopStudy,editPhrase}[name];
     const wrapped=(...args)=>navigate(()=>original(...args));
@@ -480,16 +520,20 @@ if(typeof history!=='undefined'){
   document.querySelectorAll('[data-tab]').forEach(button=>{
     const action=button.onclick;button.onclick=()=>navigate(action);
   });
+  for(const id of ['addForm','renameSectionForm']){
+    const submit=$(id).onsubmit;$(id).onsubmit=event=>navigate(()=>submit(event));
+  }
+  const deleteSection=$('deleteSection').onclick;$('deleteSection').onclick=()=>navigate(deleteSection);
   const parentAction=$('backToSections').onclick;
-  $('backToSections').onclick=()=>{
-    const parent=history.state?.parent;
-    const section=studySession?librarySection:null;
-    if(parent?.tab==='library'&&parent.section===section&&!parent.study)history.back();
-    else navigate(parentAction);
-  };
+  $('backToSections').onclick=()=>backToParent(parentAction);
   const cancelEdit=$('cancelEdit').onclick;
-  $('cancelEdit').onclick=()=>{if(history.state?.parent&&editingId!==null)history.back();else navigate(cancelEdit)};
-  window.addEventListener('popstate',event=>restoreNavigation(event.state));
+  $('cancelEdit').onclick=()=>{if(editingId!==null)backToParent(cancelEdit);else navigate(cancelEdit)};
+  window.addEventListener('popstate',event=>{
+    if(pendingNavigation){const target=pendingNavigation;pendingNavigation=null;writeHierarchy(target);return}
+    if(event.state?.mioHierarchy===1)restoreNavigation(event.state);
+    // Skip entries left by the older chronological navigation after an update.
+    else if(event.state?.mioNavigation)history.back();
+  });
 }
 
 if(location.hash==='#review')openReview();

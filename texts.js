@@ -117,7 +117,7 @@ async function analyze(){
   finally{running=null;if(currentId!==null)updateControls();renderList()}
 }
 $('newText').onclick=newText;
-$('textBack').onclick=()=>{if(history.state?.parent?.tab==='texts'&&history.state.parent.text===null)history.back();else openText(null)};
+$('textBack').onclick=()=>backToParent(()=>displayText(null));
 $('saveText').onclick=()=>{if(saveFields())renderList()};
 $('analyzeText').onclick=analyze;$('stopTextAnalysis').onclick=()=>running?.controller.abort();
 $('deleteText').onclick=()=>{const record=currentText();if(!record||running||!confirm('Удалить текст вместе с переводом и разбором?'))return;const previous=records;records=records.filter(r=>r.id!==record.id);if(!persist()){records=previous;return}openText(null)};
