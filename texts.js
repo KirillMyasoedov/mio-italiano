@@ -46,7 +46,7 @@ function renderResults(){
   previous.disabled=page===0;next.disabled=page>=record.parts.length-1;
   const position=node('span','sub','Страница '+(page+1)+' из '+total);position.id='textPagePosition';position.tabIndex=-1;position.setAttribute('aria-live','polite');
   function turnPage(index,buttonId){
-    textPages.set(record.id,index);renderResults();
+    textPages.set(record.id,index);renderResults();refreshNavigationState();
     // Keep keyboard focus on the pager while the page contents change.
     const button=$(buttonId);(button.disabled?$('textPagePosition'):button).focus({preventScroll:true});
   }
@@ -74,7 +74,8 @@ function updateControls(){
   const canContinue=record&&record.source===record.analyzedSource&&record.direction===record.analyzedDirection&&record.parts.length>0&&record.parts.length<splitText(record.source).length;
   $('analyzeText').textContent=canContinue?'Продолжить разбор':'Перевести и разобрать';
 }
-function displayText(id){
+function displayText(id,page){
+  if(Number.isInteger(page)&&page>=0)textPages.set(id,page);
   currentId=records.some(r=>r.id===id)?id:null;
   $('textLibrary').classList.toggle('hidden',currentId!==null);$('textDetail').classList.toggle('hidden',currentId===null);
   if(currentId===null){renderList();return}
@@ -123,5 +124,7 @@ $('analyzeText').onclick=analyze;$('stopTextAnalysis').onclick=()=>running?.cont
 $('deleteText').onclick=()=>{const record=currentText();if(!record||running||!confirm('Удалить текст вместе с переводом и разбором?'))return;const previous=records;records=records.filter(r=>r.id!==record.id);if(!persist()){records=previous;return}openText(null)};
 for(const id of ['textTitle','textSource','textDirection'])$(id).oninput=()=>{saveFields();updateControls()};
 $('textDirection').onchange=$('textDirection').oninput;
-window.italianoTexts={get currentId(){return currentId},restore:displayText,exportRecords:()=>records,validateImport(value){if(running)throw Error('Остановите разбор перед импортом');return validateTexts(value)},importRecords(value){if(running)throw Error('Остановите разбор перед импортом');const next=validateTexts(value);localStorage.setItem(TEXTS_KEY,JSON.stringify(next));records=next;textPages.clear();loadError=false;displayText(null)}};
-displayText(null);
+window.italianoTexts={get currentId(){return currentId},get currentPage(){return textPages.get(currentId)||0},restore:displayText,exportRecords:()=>records,validateImport(value){if(running)throw Error('Остановите разбор перед импортом');return validateTexts(value)},importRecords(value){if(running)throw Error('Остановите разбор перед импортом');const next=validateTexts(value);localStorage.setItem(TEXTS_KEY,JSON.stringify(next));records=next;textPages.clear();loadError=false;displayText(null)}};
+// The module loads after app.js; restore the saved text once its library is ready.
+if(typeof history!=='undefined'&&history.state?.mioHierarchy===1&&activeTab==='texts')restoreNavigation(history.state);
+else displayText(null);

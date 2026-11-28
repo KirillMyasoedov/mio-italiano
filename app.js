@@ -55,7 +55,7 @@ function closeFolderMenu(){
   $('newFolder').setAttribute('aria-expanded','false');
   $('newFolder').removeAttribute('aria-activedescendant');
 }
-function chooseFolder(folder){$('newFolder').value=folder;closeFolderMenu()}
+function chooseFolder(folder){$('newFolder').value=folder;closeFolderMenu();refreshNavigationState()}
 function renderFolderMenu(query=''){
   folderMenuOpen=true;folderMenuQuery=query;folderOptionIndex=-1;
   const names=['',...new Set(phrases.map(p=>p.folder).filter(Boolean))];
@@ -426,17 +426,17 @@ window.addEventListener('focus',refreshReviewQueue);
 function openReview(){if(activeTab==='library'&&librarySection===null&&!studySession&&!practiceOnly){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}else startStudy(false)}
 navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='OPEN_REVIEW')openReview();if(e.data?.type==='REVIEW_DUE'){refreshReviewQueue();if(typeof updateReviewActivity==='function')updateReviewActivity()}});
 // Keep browser/Android Back in sync with the screens inside the installed app.
-let navigating=false,pendingNavigation=null;
+let navigating=false,pendingNavigation=null,restoringNavigation=false;
 const formFields=['newIt','newRu','newTranscription','newCat','newFolder'];
 function navigationView(){return {tab:activeTab,section:activeTab==='library'?librarySection:null,study:activeTab==='library'&&studySession,edit:activeTab==='manage'?editingId:null,text:activeTab==='texts'?(window.italianoTexts?.currentId??null):null}}
 function captureNavigation(){
   return {mioNavigation:1,view:navigationView(),selectedFolder,practiceFolder,practiceOnly,
     reviewIds:[...reviewIds],reviewIndex,practicePool:[...practicePool],practiceReturns:[...practiceReturns],practiceStep,practiceTotal,practiceDone,
-    search:$('search').value,form:formFields.map(id=>$(id).value),answer:!$('answer').classList.contains('hidden'),scroll:window.scrollY||0};
+    textPage:window.italianoTexts?.currentPage||0,search:$('search').value,form:formFields.map(id=>$(id).value),answer:!$('answer').classList.contains('hidden'),scroll:window.scrollY||0};
 }
 function hierarchyStates(current){
   const root={...current,view:{tab:'library',section:null,study:false,edit:null,text:null},
-    practiceOnly:false,practiceFolder:null,reviewIds:dueList(),reviewIndex:0,practicePool:[],practiceReturns:[],practiceStep:0,practiceTotal:0,practiceDone:0,answer:false,scroll:0};
+    practiceOnly:false,practiceFolder:null,reviewIds:dueList(),reviewIndex:0,practicePool:[],practiceReturns:[],practiceStep:0,practiceTotal:0,practiceDone:0,answer:false,textPage:0,scroll:0};
   if(current.view.edit!==null)root.form=['','','','Мои фразы',current.selectedFolder||''];
   const states=[root],view=current.view;
   function section(folder){
@@ -468,7 +468,7 @@ function syncNavigation(current){
   if(depth>0){pendingNavigation=current;history.go(-depth)}else writeHierarchy(current);
 }
 function refreshNavigationState(){
-  if(navigating||typeof history==='undefined')return;
+  if(navigating||restoringNavigation||typeof history==='undefined')return;
   if(pendingNavigation){pendingNavigation=captureNavigation();return}
   if(typeof history!=='undefined'&&!navigating&&!pendingNavigation&&history.state?.mioHierarchy===1)
     history.replaceState({...captureNavigation(),mioHierarchy:1,mioDepth:history.state.mioDepth},'');
@@ -485,6 +485,8 @@ function backToParent(fallback){
 }
 function restoreNavigation(state){
   if(!state?.mioNavigation)return;
+  restoringNavigation=true;
+  try{
   closeFolderMenu();cancelSectionRename();
   activeTab=state.view.tab;librarySection=state.view.section;selectedFolder=state.selectedFolder;
   studySession=state.view.study;practiceOnly=state.practiceOnly;practiceFolder=state.practiceFolder;
@@ -497,18 +499,17 @@ function restoreNavigation(state){
   $('savePhrase').textContent=editingId===null?'Добавить':'Сохранить изменения';
   $('cancelEdit').classList.toggle('hidden',editingId===null);
   formFields.forEach((id,index)=>$(id).value=state.form[index]);$('search').value=state.search;
-  showTab(activeTab);window.italianoTexts?.restore(state.view.text??null);renderLibrary();
+  showTab(activeTab);window.italianoTexts?.restore(state.view.text??null,state.textPage||0);renderLibrary();
   if(!practiceOnly)refreshReviewQueue();
   showReview();
   if(state.answer&&current()?.id===state.reviewIds[state.reviewIndex])$('showAnswer').onclick();
   if(typeof updateReviewActivity==='function')updateReviewActivity();
   window.scrollTo?.(0,state.scroll);
+  }finally{restoringNavigation=false}
 }
+const savedNavigation=typeof history!=='undefined'&&history.state?.mioHierarchy===1?history.state:null;
 if(typeof history!=='undefined'){
-  // The entry screen is the root: Back there can still leave the app normally.
-  const initial=captureNavigation();
-  if(history.state?.mioHierarchy===1&&history.state.mioDepth>0){pendingNavigation=initial;history.go(-history.state.mioDepth)}
-  else writeHierarchy(initial);
+  history.scrollRestoration='manual';
   for(const name of ['selectFolder','startStudy','stopStudy','editPhrase']){
     const original={selectFolder,startStudy,stopStudy,editPhrase}[name];
     const wrapped=(...args)=>navigate(()=>original(...args));
@@ -534,6 +535,11 @@ if(typeof history!=='undefined'){
     // Skip entries left by the older chronological navigation after an update.
     else if(event.state?.mioNavigation)history.back();
   });
+  if(savedNavigation)restoreNavigation(savedNavigation);else writeHierarchy(captureNavigation());
+  document.addEventListener('input',refreshNavigationState);
+  document.addEventListener('change',refreshNavigationState);
+  window.addEventListener('pagehide',refreshNavigationState);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')refreshNavigationState()});
 }
 
-if(location.hash==='#review')openReview();
+if(location.hash==='#review'&&!savedNavigation)openReview();

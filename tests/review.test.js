@@ -17,7 +17,7 @@ function app(options={}){
  const document={visibilityState:'visible',getElementById:element,querySelectorAll:()=>tabs,querySelector:selector=>tabs.find(tab=>selector.includes(tab.dataset.tab)),createElement:()=>element(Symbol()),addEventListener:listen};
  const context=vm.createContext({document,Date:class extends Date{static now(){return now}},localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value)},crypto:{randomUUID:()=>String(Math.random())},window:{addEventListener:listen},navigator:{serviceWorker:{addEventListener:listen}},location:{hash:'',protocol:'https:'},setInterval:callback=>timers.push(callback),setTimeout(callback,delay){const id=++timeoutId;timeouts.set(id,{callback,delay});return id},clearTimeout(id){timeouts.delete(id)},syncReminders(){},confirm:()=>true,Blob,URL:{createObjectURL:blob=>{backup=blob;return 'blob:test'},revokeObjectURL(){}},console});
  if(options.history){
-  const entries=[null];let index=0;
+  const entries=[options.historyState||null];let index=0;
   context.history={get state(){return entries[index]},replaceState(state){entries[index]=JSON.parse(JSON.stringify(state))},pushState(state){entries.splice(++index);entries.push(JSON.parse(JSON.stringify(state)))},go(delta){const next=index+delta;if(next>=0&&next<entries.length){index=next;for(const fn of events.get('popstate')||[])fn({state:entries[index]})}},back(){this.go(-1)},forward(){this.go(1)},get length(){return entries.length}};
  }
  if(options.speech){context.speechSynthesis=options.speech;context.window.speechSynthesis=options.speech;context.SpeechSynthesisUtterance=class{constructor(text){this.text=text}}}
@@ -448,4 +448,21 @@ test('forward resumes practice progress but the next Back still returns to its s
  const run=app({history:true});run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 1'})];selectFolder('folder:Урок 1');$('trainSection').onclick();grade(3);history.back();history.forward()");
  assert.equal(run('studySession'),true);assert.equal(run('practiceDone'),1);assert.equal(run('practicePool.size'),1);
  run('history.back()');assert.equal(run('studySession'),false);assert.equal(run('librarySection'),'Урок 1');
+});
+
+
+test('reload restores a section, practice progress and revealed answer without rebuilding history',()=>{
+ const run=app({history:true});run("phrases=[normalize({id:'a',folder:'Урок 1'}),normalize({id:'b',folder:'Урок 1'})];save();selectFolder('folder:Урок 1');$('trainSection').onclick();grade(3);$('showAnswer').onclick()");
+ const restored=app({history:true,historyState:JSON.parse(run('JSON.stringify(history.state)')),storage:Object.fromEntries(run.stored)});
+ assert.equal(restored('librarySection'),'Урок 1');assert.equal(restored('studySession'),true);
+ assert.equal(restored('practiceDone'),1);assert.equal(restored('practicePool.size'),1);
+ assert.equal(restored("$('answer').classList.contains('hidden')"),false);
+ assert.equal(restored('history.length'),1);assert.equal(restored('history.state.mioDepth'),2);
+});
+test('typing captures unsaved form fields and reload restores the editor',()=>{
+ const run=app({history:true});run("phrases=[normalize({id:'a',it:'Ciao',ru:'Привет',folder:'Урок 1'})];save();editPhrase(phrases[0]);$('newRu').value='Черновик';$('newTranscription').value='чао'");
+ run.events.get('input')[0]();
+ const restored=app({history:true,historyState:JSON.parse(run('JSON.stringify(history.state)')),storage:Object.fromEntries(run.stored)});
+ assert.equal(restored('activeTab'),'manage');assert.equal(restored('editingId'),'a');
+ assert.equal(restored("$('newRu').value"),'Черновик');assert.equal(restored("$('newTranscription').value"),'чао');
 });
