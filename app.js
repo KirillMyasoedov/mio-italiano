@@ -417,7 +417,6 @@ $('file').onchange=async event=>{
 };
 $('speechRate').value=localStorage.getItem('italiano_rate')||'.85';$('speechRate').onchange=e=>localStorage.setItem('italiano_rate',e.target.value);
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').classList.remove('hidden')});$('install').onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('install').classList.add('hidden')};
-if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 renderLibrary();resetReview();$('newFolder').value=selectedFolder||'';
 
 setInterval(refreshReviewQueue,5000);
@@ -432,11 +431,11 @@ function navigationView(){return {tab:activeTab,section:activeTab==='library'?li
 function captureNavigation(){
   return {mioNavigation:1,view:navigationView(),selectedFolder,practiceFolder,practiceOnly,
     reviewIds:[...reviewIds],reviewIndex,practicePool:[...practicePool],practiceReturns:[...practiceReturns],practiceStep,practiceTotal,practiceDone,
-    textPage:window.italianoTexts?.currentPage||0,search:$('search').value,form:formFields.map(id=>$(id).value),answer:!$('answer').classList.contains('hidden'),scroll:window.scrollY||0};
+    textDraft:activeTab==='texts'?(window.italianoTexts?.draft||null):null,textPage:window.italianoTexts?.currentPage||0,search:$('search').value,form:formFields.map(id=>$(id).value),answer:!$('answer').classList.contains('hidden'),scroll:window.scrollY||0};
 }
 function hierarchyStates(current){
   const root={...current,view:{tab:'library',section:null,study:false,edit:null,text:null},
-    practiceOnly:false,practiceFolder:null,reviewIds:dueList(),reviewIndex:0,practicePool:[],practiceReturns:[],practiceStep:0,practiceTotal:0,practiceDone:0,answer:false,textPage:0,scroll:0};
+    practiceOnly:false,practiceFolder:null,reviewIds:dueList(),reviewIndex:0,practicePool:[],practiceReturns:[],practiceStep:0,practiceTotal:0,practiceDone:0,answer:false,textDraft:null,textPage:0,scroll:0};
   if(current.view.edit!==null)root.form=['','','','Мои фразы',current.selectedFolder||''];
   const states=[root],view=current.view;
   function section(folder){
@@ -473,13 +472,16 @@ function refreshNavigationState(){
   if(typeof history!=='undefined'&&!navigating&&!pendingNavigation&&history.state?.mioHierarchy===1)
     history.replaceState({...captureNavigation(),mioHierarchy:1,mioDepth:history.state.mioDepth},'');
 }
-function navigate(action){
+function navigate(action,skipTextGuard=false){
   if(navigating)return action();
+  if(!skipTextGuard&&activeTab==='texts'&&window.italianoTexts?.beforeLeave&&!window.italianoTexts.beforeLeave(()=>navigate(action,true)))return;
   navigating=true;
   try{action();if(typeof history!=='undefined')syncNavigation(captureNavigation())}
   finally{navigating=false}
 }
-function backToParent(fallback){
+function backToParent(fallback,skipTextGuard=false){
+  if(!skipTextGuard&&activeTab==='texts'&&window.italianoTexts?.beforeLeave&&!window.italianoTexts.beforeLeave(()=>backToParent(fallback,true)))return;
+  if(activeTab==='texts'&&window.italianoTexts?.currentId===null&&history.state?.view.text){navigate(fallback,true);return}
   if(typeof history!=='undefined'&&!pendingNavigation&&history.state?.mioHierarchy===1&&history.state.mioDepth>0)history.back();
   else navigate(fallback);
 }
@@ -499,7 +501,7 @@ function restoreNavigation(state){
   $('savePhrase').textContent=editingId===null?'Добавить':'Сохранить изменения';
   $('cancelEdit').classList.toggle('hidden',editingId===null);
   formFields.forEach((id,index)=>$(id).value=state.form[index]);$('search').value=state.search;
-  showTab(activeTab);window.italianoTexts?.restore(state.view.text??null,state.textPage||0);renderLibrary();
+  showTab(activeTab);window.italianoTexts?.restore(state.view.text??null,state.textPage||0,state.textDraft);renderLibrary();
   if(!practiceOnly)refreshReviewQueue();
   showReview();
   if(state.answer&&current()?.id===state.reviewIds[state.reviewIndex])$('showAnswer').onclick();
@@ -519,7 +521,7 @@ if(typeof history!=='undefined'){
     if(name==='editPhrase')editPhrase=wrapped;
   }
   document.querySelectorAll('[data-tab]').forEach(button=>{
-    const action=button.onclick;button.onclick=()=>navigate(action);
+    const action=button.onclick;button.onclick=()=>navigate(action,button.dataset.tab==='texts'&&activeTab==='texts');
   });
   for(const id of ['addForm','renameSectionForm']){
     const submit=$(id).onsubmit;$(id).onsubmit=event=>navigate(()=>submit(event));
@@ -531,7 +533,15 @@ if(typeof history!=='undefined'){
   $('cancelEdit').onclick=()=>{if(editingId!==null)backToParent(cancelEdit);else navigate(cancelEdit)};
   window.addEventListener('popstate',event=>{
     if(pendingNavigation){const target=pendingNavigation;pendingNavigation=null;writeHierarchy(target);return}
-    if(event.state?.mioHierarchy===1)restoreNavigation(event.state);
+    if(event.state?.mioHierarchy===1){
+      if(activeTab==='texts'&&window.italianoTexts?.hasPending){
+        const previous={...captureNavigation(),mioHierarchy:1,mioDepth:(event.state.mioDepth||0)+1};
+        const target=event.state,proceed=()=>navigate(()=>restoreNavigation(target),true);
+        if(!window.italianoTexts.beforeLeave(proceed)){history.pushState(previous,'');return}
+        proceed();return;
+      }
+      restoreNavigation(event.state);
+    }
     // Skip entries left by the older chronological navigation after an update.
     else if(event.state?.mioNavigation)history.back();
   });

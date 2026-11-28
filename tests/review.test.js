@@ -466,3 +466,15 @@ test('typing captures unsaved form fields and reload restores the editor',()=>{
  assert.equal(restored('activeTab'),'manage');assert.equal(restored('editingId'),'a');
  assert.equal(restored("$('newRu').value"),'Черновик');assert.equal(restored("$('newTranscription').value"),'чао');
 });
+
+test('unsaved text blocks tab navigation until the user chooses to leave',()=>{
+ const run=app({history:true});run("document.querySelector('[data-tab=texts]').click();window.italianoTexts={currentId:'draft',beforeLeave(proceed){globalThis.leaveText=proceed;return false}};document.querySelector('[data-tab=manage]').click()");
+ assert.equal(run('activeTab'),'texts');assert.equal(run('typeof leaveText'),'function');
+ run('leaveText()');assert.equal(run('activeTab'),'manage');assert.equal(run('history.state.mioDepth'),1);
+});
+test('system Back can be canceled for a text draft without breaking its hierarchy',()=>{
+ const run=app({history:true});run("document.querySelector('[data-tab=texts]').click();window.italianoTexts={currentId:null,hasPending:false,beforeLeave(){return true},restore(id){this.currentId=id}};navigate(()=>{window.italianoTexts.currentId='draft'});window.italianoTexts.hasPending=true;window.italianoTexts.beforeLeave=proceed=>{globalThis.leaveText=proceed;return false};history.back()");
+ assert.equal(run('activeTab'),'texts');assert.equal(run('history.state.mioDepth'),2);assert.equal(run('history.state.view.text'),'draft');
+ run('window.italianoTexts.hasPending=false;leaveText()');assert.equal(run('activeTab'),'texts');assert.equal(run('history.state.mioDepth'),1);assert.equal(run('window.italianoTexts.currentId'),null);
+ run('history.back()');assert.equal(run('activeTab'),'library');
+});

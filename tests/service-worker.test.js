@@ -20,3 +20,11 @@ test('a received push refreshes every open app and notification click opens the 
  handlers.get('notificationclick')({notification:{close(){closed=true}},waitUntil:promise=>{pending=promise}});await pending;
  assert.equal(closed,true);assert.equal(focused,1);assert.equal(messages.at(-1),'OPEN_REVIEW');
 });
+
+test('worker reports the deployed version and client build matches the cache revision',()=>{
+ const handlers=new Map(),source=readFileSync(new URL('../sw.js',import.meta.url),'utf8');
+ vm.runInNewContext(source,{self:{addEventListener:(name,fn)=>handlers.set(name,fn)},URL});
+ let version;handlers.get('message')({data:{type:'APP_VERSION'},ports:[{postMessage:data=>{version=data.version}}]});
+ assert.equal(version,source.match(/const CACHE='([^']+)'/)[1]);
+ const client=readFileSync(new URL('../updates.js',import.meta.url),'utf8');assert.equal(client.match(/const APP_VERSION='([^']+)'/)[1],version);
+});

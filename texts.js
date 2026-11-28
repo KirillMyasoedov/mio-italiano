@@ -1,19 +1,58 @@
 import {buildReadingPages} from './text-pagination.js';
 import {splitText,validateAnalysis,validateTexts} from './text-core.js';
 const TEXTS_KEY='italiano_texts_v1';
-let records=[],currentId=null,running=null,loadError=false;
+let records=[],currentId=null,working=null,running=null,loadError=false,leaveAction=null;
 try{records=validateTexts(JSON.parse(localStorage.getItem(TEXTS_KEY)||'[]'))}catch{loadError=true}
 const textPages=new Map();
-const currentText=()=>records.find(r=>r.id===currentId);
+const currentText=()=>working?.id===currentId?working:null;
+const copy=value=>JSON.parse(JSON.stringify(value));
+function hasChanges(){
+  const record=currentText();if(!record)return false;
+  const saved=records.find(r=>r.id===record.id);
+  if(!saved)return !!(record.title.trim()||record.source.trim()||record.parts.length);
+  return ['title','source','direction','analyzedSource','analyzedDirection','parts'].some(key=>JSON.stringify(record[key])!==JSON.stringify(saved[key]));
+}
+function readFields(){
+  const record=currentText();if(!record)return;
+  record.title=$('textTitle').value.slice(0,200);record.source=$('textSource').value;record.direction=$('textDirection').value;
+}
+function beforeLeave(proceed){
+  readFields();
+  if(!hasChanges()){if(currentText()&&!records.some(r=>r.id===currentId)){working=null;currentId=null}return true}
+  leaveAction=proceed;
+  $('textLeaveMessage').textContent=records.some(r=>r.id===currentId)?'Есть несохранённые изменения. Сохраните их перед выходом, иначе изменения будут потеряны.':'Текст не сохранён. Сохраните его перед выходом, иначе он будет удалён.';
+  if(!$('textLeaveDialog').open)$('textLeaveDialog').showModal();
+  return false;
+}
+function finishLeaving(save){
+  const proceed=leaveAction;leaveAction=null;$('textLeaveDialog').close();
+  if(save&&!saveFields())return;
+  if(running?.id===currentId)running.controller.abort();
+  if(!save){working=null;currentId=null}
+  proceed?.();
+}
+$('textLeaveSave').onclick=()=>finishLeaving(true);
+$('textLeaveDiscard').onclick=()=>finishLeaving(false);
+$('textLeaveStay').onclick=()=>{leaveAction=null;$('textLeaveDialog').close()};
+$('textLeaveDialog').oncancel=()=>{leaveAction=null};
+window.addEventListener('beforeunload',event=>{readFields();if(hasChanges()){event.preventDefault();event.returnValue=''}});
 function status(message){$('textStatus').textContent=message}
 function persist(){
   if(loadError){status('Не удалось прочитать сохранённые тексты. Исходные данные оставлены в браузере. Сначала сохраните резервную копию.');return false}
   try{localStorage.setItem(TEXTS_KEY,JSON.stringify(records));return true}catch{status('Не удалось сохранить: возможно, заполнено хранилище устройства. Экспортируйте резервную копию, прежде чем закрывать страницу.');return false}
 }
 function saveFields(){
-  const record=currentText();if(!record)return false;
-  record.title=$('textTitle').value.slice(0,200);record.source=$('textSource').value;record.direction=$('textDirection').value;record.updated=Date.now();
-  const ok=persist();if(ok&&!running)status('Сохранено на устройстве.');return ok;
+  readFields();const record=currentText();if(!record)return false;
+  if(!record.title.trim()){
+    $('textTitleError').classList.remove('hidden');$('textTitle').setAttribute('aria-invalid','true');
+    status('Добавьте название, чтобы сохранить текст.');$('textTitle').focus();return false;
+  }
+  record.title=record.title.trim();$('textTitle').value=record.title;record.updated=Date.now();
+  const previous=records,index=records.findIndex(r=>r.id===record.id);
+  records=[...records];if(index<0)records.push(copy(record));else records[index]=copy(record);
+  if(!persist()){records=previous;return false}
+  $('textTitleError').classList.add('hidden');$('textTitle').removeAttribute('aria-invalid');
+  status('Сохранено на устройстве.');updateControls();refreshNavigationState();return true;
 }
 function renderList(){
   $('textList').replaceChildren();
@@ -103,27 +142,31 @@ function updateControls(){
   const record=currentText(),busy=!!running;
   for(const id of ['textTitle','textSource','textDirection'])$(id).disabled=busy;
   $('analyzeText').disabled=busy||!record?.source.trim();$('stopTextAnalysis').classList.toggle('hidden',!busy);
-  $('deleteText').disabled=busy;
+  $('deleteText').disabled=busy;$('deleteText').classList.toggle('hidden',!records.some(r=>r.id===currentId));
   const canContinue=record&&record.source===record.analyzedSource&&record.direction===record.analyzedDirection&&record.parts.length>0&&record.parts.length<splitText(record.source).length;
   $('analyzeText').textContent=canContinue?'Продолжить разбор':'Перевести и разобрать';
 }
-function displayText(id,page){
+function displayText(id,page,draft){
   if(Number.isInteger(page)&&page>=0)textPages.set(id,page);
-  currentId=records.some(r=>r.id===id)?id:null;
+  if(draft?.id===id){try{working=validateTexts([draft])[0]}catch{working=null}}
+  else if(working?.id!==id)working=records.some(r=>r.id===id)?copy(records.find(r=>r.id===id)):null;
+  currentId=working?.id===id?id:null;
+  if(currentId===null)working=null;
+  $('textTitleError').classList.add('hidden');$('textTitle').removeAttribute('aria-invalid');
   $('textLibrary').classList.toggle('hidden',currentId!==null);$('textDetail').classList.toggle('hidden',currentId===null);
   if(currentId===null){renderList();return}
   const record=currentText();$('textTitle').value=record.title;$('textSource').value=record.source;$('textDirection').value=record.direction;
-  status(running?'Разбор выполняется…':'Сохранено на устройстве.');renderResults();updateControls();
+  status(running?'Разбор выполняется…':hasChanges()?'Есть несохранённые изменения.':records.some(r=>r.id===currentId)?'Сохранено на устройстве.':'Новый текст. Сохраните его, когда будете готовы.');renderResults();updateControls();
 }
 function transition(action){if(typeof history!=='undefined')navigate(action);else action()}
 function openText(id){transition(()=>displayText(id));window.scrollTo(0,0)}
 function newText(){
   if(loadError)return;
-  transition(()=>{const record={id:crypto.randomUUID(),title:'',source:'',direction:'ru-it',analyzedDirection:'ru-it',analyzedSource:'',parts:[],updated:Date.now()};records.push(record);currentId=record.id;displayText(record.id);if(persist())status('Введите текст. Черновик сохранится автоматически.');});
+  transition(()=>{const record={id:crypto.randomUUID(),title:'',source:'',direction:'ru-it',analyzedDirection:'ru-it',analyzedSource:'',parts:[],updated:Date.now()};working=record;currentId=record.id;displayText(record.id);status('Новый текст. Для сохранения добавьте название.');});
   $('textSource').focus();
 }
 async function analyze(){
-  if(running||!saveFields())return;
+  if(running)return;readFields();
   const record=currentText();if(!record?.source.trim())return;
   const changed=record.source!==record.analyzedSource||record.direction!==record.analyzedDirection;
   if(record.parts.length&&(changed||record.parts.length===splitText(record.source).length)){
@@ -131,33 +174,33 @@ async function analyze(){
     record.parts=[];textPages.delete(record.id);
   }
   record.analyzedSource=record.source;record.analyzedDirection=record.direction;
-  if(!persist())return;
+  refreshNavigationState();
   const chunks=splitText(record.source),job={id:record.id,controller:new AbortController()};running=job;updateControls();renderResults();
   try{
     for(let index=record.parts.length;index<chunks.length;index++){
       if(job.controller.signal.aborted)throw new DOMException('Stopped','AbortError');
-      if(currentId===record.id)status('Перевод и разбор: часть '+(index+1)+' из '+chunks.length+'. Готовые части сохраняются автоматически.');
+      if(currentId===record.id)status('Перевод и разбор: часть '+(index+1)+' из '+chunks.length+'. Готовые части доступны в текущем тексте.');
       const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),120000);
       let response;
       try{response=await fetch(new URL('api/text-analysis',reminderBase()),{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+reminderToken()},body:JSON.stringify({text:chunks[index],direction:record.direction}),signal:AbortSignal.any([job.controller.signal,timeout.signal])})}finally{clearTimeout(timer)}
       const data=await response.json().catch(()=>({}));
-      if(!response.ok)throw Error(data.error||(response.status===404?'Сервер ещё не обновлён для перевода текстов.':'Ошибка сервера: '+response.status));
+      if(!response.ok)throw Error(data.error?.replace('Готовые части сохранены','Готовые части доступны в текущем тексте')||(response.status===404?'Сервер ещё не обновлён для перевода текстов.':'Ошибка сервера: '+response.status));
       record.parts.push({source:chunks[index],result:validateAnalysis(data.result)});record.updated=Date.now();
-      if(!persist())throw Error('Разбор получен, но не сохранён на устройстве. Экспортируйте резервную копию перед закрытием.');
+      refreshNavigationState();
       if(currentId===record.id)renderResults();
     }
-    if(currentId===record.id)status('Готово. Текст, перевод и разбор сохранены на устройстве и доступны без интернета.');
-  }catch(error){if(currentId===record.id)status(error.name==='AbortError'?'Обработка остановлена или истекло время ожидания. Готовые части сохранены. Можно продолжить.':error instanceof TypeError?'Нет связи с сервером. Готовые части сохранены. Проверьте интернет и продолжите разбор.':error.message||'Не удалось подключиться. Готовые части сохранены.')}
+    if(currentId===record.id)status('Готово. Нажмите «Сохранить», чтобы оставить текст, перевод и разбор для повторения.');
+  }catch(error){if(currentId===record.id)status(error.name==='AbortError'?'Обработка остановлена или истекло время ожидания. Готовые части доступны в текущем тексте. Можно продолжить.':error instanceof TypeError?'Нет связи с сервером. Готовые части доступны в текущем тексте. Проверьте интернет и продолжите разбор.':error.message||'Не удалось подключиться. Готовые части доступны в текущем тексте.')}
   finally{running=null;if(currentId!==null)updateControls();renderList()}
 }
 $('newText').onclick=newText;
 $('textBack').onclick=()=>backToParent(()=>displayText(null));
 $('saveText').onclick=()=>{if(saveFields())renderList()};
 $('analyzeText').onclick=analyze;$('stopTextAnalysis').onclick=()=>running?.controller.abort();
-$('deleteText').onclick=()=>{const record=currentText();if(!record||running||!confirm('Удалить текст вместе с переводом и разбором?'))return;const previous=records;records=records.filter(r=>r.id!==record.id);if(!persist()){records=previous;return}openText(null)};
-for(const id of ['textTitle','textSource','textDirection'])$(id).oninput=()=>{saveFields();updateControls()};
+$('deleteText').onclick=()=>{const record=currentText();if(!record||running||!confirm('Удалить текст вместе с переводом и разбором?'))return;const previous=records;records=records.filter(r=>r.id!==record.id);if(!persist()){records=previous;return}working=null;currentId=null;openText(null)};
+for(const id of ['textTitle','textSource','textDirection'])$(id).oninput=()=>{readFields();if($('textTitle').value.trim()){$('textTitleError').classList.add('hidden');$('textTitle').removeAttribute('aria-invalid')}status(hasChanges()?'Есть несохранённые изменения.':'Сохранено на устройстве.');updateControls()};
 $('textDirection').onchange=$('textDirection').oninput;
-window.italianoTexts={get currentId(){return currentId},get currentPage(){return textPages.get(currentId)||0},restore:displayText,exportRecords:()=>records,validateImport(value){if(running)throw Error('Остановите разбор перед импортом');return validateTexts(value)},importRecords(value){if(running)throw Error('Остановите разбор перед импортом');const next=validateTexts(value);localStorage.setItem(TEXTS_KEY,JSON.stringify(next));records=next;readingPageCache.clear();textPages.clear();loadError=false;displayText(null)}};
+window.italianoTexts={get currentId(){return currentId},get currentPage(){return textPages.get(currentId)||0},restore:displayText,beforeLeave,get draft(){return currentText()?copy(currentText()):null},get hasPending(){return !!currentText()&&(!records.some(r=>r.id===currentId)||hasChanges())},exportRecords:()=>records,validateImport(value){if(running)throw Error('Остановите разбор перед импортом');return validateTexts(value)},importRecords(value){if(running)throw Error('Остановите разбор перед импортом');const next=validateTexts(value);localStorage.setItem(TEXTS_KEY,JSON.stringify(next));records=next;readingPageCache.clear();textPages.clear();loadError=false;displayText(null)}};
 // The module loads after app.js; restore the saved text once its library is ready.
 if(typeof history!=='undefined'&&history.state?.mioHierarchy===1&&activeTab==='texts')restoreNavigation(history.state);
 else displayText(null);
