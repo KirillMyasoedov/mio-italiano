@@ -54,6 +54,7 @@ function saveFields(){
   $('textTitleError').classList.add('hidden');$('textTitle').removeAttribute('aria-invalid');
   status('Сохранено на устройстве.');updateControls();refreshNavigationState();return true;
 }
+function analysisComplete(record){return !!record?.source.trim()&&record.source===record.analyzedSource&&record.direction===record.analyzedDirection&&record.parts.length===splitText(record.source).length}
 function renderList(){
   $('textList').replaceChildren();
   if(loadError){$('textList').append(node('p','hint','Не удалось прочитать библиотеку текстов. Данные не перезаписаны.'));return}
@@ -61,7 +62,7 @@ function renderList(){
   for(const record of [...records].sort((a,b)=>b.updated-a.updated)){
     const card=node('button','card section-card');card.type='button';
     card.append(node('span','section-title',record.title||record.source.slice(0,65)||'Новый текст'));
-    const complete=record.analyzedSource===record.source&&record.analyzedDirection===record.direction&&record.parts.length===splitText(record.source).length&&record.parts.length>0;
+    const complete=analysisComplete(record);
     card.append(node('span','sub',(record.direction==='ru-it'?'Русский → Итальянский':'Итальянский → Русский')+' · '+(complete?'Разбор сохранён':record.parts.length?'Сохранено частей: '+record.parts.length:'Черновик')));
     card.onclick=()=>openText(record.id);$('textList').append(card);
   }
@@ -137,7 +138,7 @@ window.addEventListener('resize',()=>{
 function updateControls(){
   const record=currentText(),busy=!!running;
   for(const id of ['textTitle','textSource','textDirection'])$(id).disabled=busy;
-  $('analyzeText').disabled=busy||!record?.source.trim();$('stopTextAnalysis').classList.toggle('hidden',!busy);
+  $('analyzeText').disabled=busy||!record?.source.trim()||analysisComplete(record);$('stopTextAnalysis').classList.toggle('hidden',!busy);
   $('deleteText').disabled=busy;$('deleteText').classList.toggle('hidden',!records.some(r=>r.id===currentId));
   const canContinue=record&&record.source===record.analyzedSource&&record.direction===record.analyzedDirection&&record.parts.length>0&&record.parts.length<splitText(record.source).length;
   $('analyzeText').textContent=canContinue?'Продолжить разбор':'Перевести и разобрать';
@@ -163,10 +164,10 @@ function newText(){
 }
 async function analyze(){
   if(running)return;readFields();
-  const record=currentText();if(!record?.source.trim())return;
+  const record=currentText();if(!record?.source.trim()||analysisComplete(record))return;
   const changed=record.source!==record.analyzedSource||record.direction!==record.analyzedDirection;
-  if(record.parts.length&&(changed||record.parts.length===splitText(record.source).length)){
-    if(!confirm(changed?'Заменить предыдущий разбор изменённым текстом?':'Разобрать текст заново? Это использует квоту ИИ. Сохранённый разбор уже доступен без интернета.'))return;
+  if(record.parts.length&&changed){
+    if(!confirm('Заменить предыдущий разбор изменённым текстом?'))return;
     record.parts=[];textPages.delete(record.id);
   }
   record.analyzedSource=record.source;record.analyzedDirection=record.direction;

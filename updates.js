@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='italiano-pwa-v25';
+const APP_VERSION='italiano-pwa-v26';
 $('appVersion').textContent='Версия приложения: '+APP_VERSION.replace('italiano-pwa-','');
 let updateRegistration=null,lastUpdateCheck=0;
 const updateStatus=message=>$('appUpdateStatus').textContent=message;
